@@ -1,4 +1,5 @@
 import Foundation
+import Darwin
 
 /// Minimal IPv4 CIDR helper (no external dependencies).
 public struct Cidr4: Equatable, Sendable {
@@ -219,6 +220,26 @@ public enum WireGuardConfig {
         return host.range(of: pattern, options: .regularExpression) != nil
     }
 
+    /// DNS is rendered as a comma-separated list of IP addresses. Invalid values
+    /// are rejected before they can become additional WireGuard directives.
+    public static func isValidDNS(_ value: String) -> Bool {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { return true }
+        return trimmed.split(separator: ",", omittingEmptySubsequences: false).allSatisfy { part in
+            let candidate = part.trimmingCharacters(in: .whitespaces)
+            guard !candidate.isEmpty else { return false }
+            var ipv4 = in_addr()
+            var ipv6 = in6_addr()
+            return inet_pton(AF_INET, candidate, &ipv4) == 1 || inet_pton(AF_INET6, candidate, &ipv6) == 1
+        }
+    }
+
+    /// Prevents control characters in names from becoming config directives even
+    /// when a caller bypasses state validation.
+    private static func configComment(_ value: String) -> String {
+        value.map { $0.isControlCharacter ? " " : String($0) }.joined()
+    }
+
     /// Server configuration as written to `/etc/wireguard/wg0.conf`.
     /// Contains `Address` for human readers and wg-quick compatibility.
     public static func renderServerConf(_ state: DesiredState) -> String {
@@ -246,7 +267,7 @@ public enum WireGuardConfig {
         for peer in state.peers {
             lines.append("")
             lines.append("[Peer]")
-            lines.append("# \(peer.name)")
+            lines.append("# \(configComment(peer.name))")
             lines.append("PublicKey = \(peer.publicKey)")
             if let psk = peer.presharedKey, !psk.isEmpty {
                 lines.append("PresharedKey = \(psk)")
@@ -281,10 +302,10 @@ public enum WireGuardConfig {
         }
         var lines: [String] = []
         lines.append("[Interface]")
-        lines.append("# \(peer.name)")
+        lines.append("# \(configComment(peer.name))")
         lines.append("PrivateKey = \(peer.privateKey)")
         lines.append("Address = \(peer.address)/32")
-        if !settings.dns.isEmpty {
+        if !settings.dns.isEmpty, Self.isValidDNS(settings.dns) {
             lines.append("DNS = \(settings.dns)")
         }
         lines.append("")

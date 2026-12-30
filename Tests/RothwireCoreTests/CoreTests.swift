@@ -208,6 +208,30 @@ final class CoreTests: XCTestCase {
         XCTAssertFalse(dropIn.contains("AllowUsers"))
     }
 
+    func testPeerNameAndDNSValidation() {
+        var badName = makeTestState(users: ["alice"])
+        badName.peers[0].name = "bad\n[Interface]"
+        XCTAssertThrowsError(try badName.validated())
+
+        var badDNS = makeTestState(users: ["alice"])
+        badDNS.wireguard.dns = "10.0.0.1\nDNS = injected"
+        XCTAssertThrowsError(try badDNS.validated())
+        badDNS.wireguard.dns = "10.0.0.1, 2001:db8::1"
+        XCTAssertNoThrow(try badDNS.validated())
+    }
+
+    func testConfigRenderingSanitizesControlCharacters() {
+        var badName = makeTestState(users: ["alice"])
+        badName.peers[0].name = "bad\n[Interface]"
+        let server = WireGuardConfig.renderServerConf(badName)
+        XCTAssertFalse(server.contains("bad\n[Interface]"))
+
+        var badDNS = makeTestState(users: ["alice"])
+        badDNS.wireguard.dns = "10.0.0.1\nDNS = injected"
+        let client = WireGuardConfig.renderClientConf(badDNS, peer: badDNS.peers[0])
+        XCTAssertFalse(client.contains("DNS ="))
+    }
+
     func testDefaultPathsUseRothwireServerDirectories() {
         let home = URL(fileURLWithPath: "/Users/alice", isDirectory: true)
         let paths = RothwirePaths.default(home: home)

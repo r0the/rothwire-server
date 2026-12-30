@@ -260,6 +260,8 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
     case invalidAddress(String)
     case invalidPort(Int)
     case invalidEndpoint(String)
+    case invalidPeerName(String)
+    case invalidDNS(String)
     case invalidDynDNS(String)
 
     public var errorDescription: String? {
@@ -270,6 +272,8 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
         case .invalidAddress(let value): return "Ungültige Tunneladresse: \(value)"
         case .invalidPort(let port): return "Ungültiger Port: \(port)"
         case .invalidEndpoint(let value): return "Ungültiger Endpoint: \(value)"
+        case .invalidPeerName(let value): return "Ungültiger Peer-Name: \(value)"
+        case .invalidDNS(let value): return "Ungültiger DNS-Wert: \(value)"
         case .invalidDynDNS(let problem): return "DynDNS: \(problem)"
         }
     }
@@ -301,6 +305,11 @@ extension DesiredState {
             throw StateValidationError.invalidEndpoint(endpoint)
         }
         copy.wireguard.endpoint = endpoint
+        let dns = wireguard.dns.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard WireGuardConfig.isValidDNS(dns) else {
+            throw StateValidationError.invalidDNS(dns)
+        }
+        copy.wireguard.dns = dns
         copy.dynDNS.updateURL = dynDNS.trimmedUpdateURL
         copy.dynDNS.username = dynDNS.trimmedUsername
         copy.dynDNS.password = dynDNS.password
@@ -308,7 +317,14 @@ extension DesiredState {
         if let problem = copy.dynDNS.validationError {
             throw StateValidationError.invalidDynDNS(problem)
         }
-        for peer in copy.peers {
+        for index in copy.peers.indices {
+            let peer = copy.peers[index]
+            let name = peer.name.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, name.count <= 64,
+                  !name.unicodeScalars.contains(where: { $0.value < 0x20 || $0.value == 0x7f }) else {
+                throw StateValidationError.invalidPeerName(peer.name)
+            }
+            copy.peers[index].name = name
             guard Cidr4(peer.address + "/32") != nil else {
                 throw StateValidationError.invalidAddress(peer.address)
             }
