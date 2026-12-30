@@ -40,6 +40,8 @@ public final class DaemonEngine {
         var publicIP: String?
         var reachable: Bool?
         var detail: String?
+        var port: Int
+        var generation: Int
     }
 
     private let probeLock = NSLock()
@@ -50,8 +52,10 @@ public final class DaemonEngine {
     private var probeReachable: Bool?
     private var probeDetail: String?
     private var probeCheckedAt: Date?
+    private var probeCheckedPort: Int?
     private var probeNextDue: Date?
     private var probePort: Int?
+    private var probeGeneration = 0
     private struct DynDNSOutcome {
         var ip: String
         var ok: Bool
@@ -196,7 +200,8 @@ public final class DaemonEngine {
             interface: probeLocal?.interface,
             publicReachable: probeReachable,
             detail: probeDetail,
-            checkedAt: probeCheckedAt
+            checkedAt: probeCheckedAt,
+            port: probeCheckedPort
         )
     }
 
@@ -205,27 +210,55 @@ public final class DaemonEngine {
     /// (or the UDP port changed). The probe itself runs on a background queue so
     /// status updates and checks never stall while curl/tcpdump are running.
     private func refreshEndpointIfDue(state: DesiredState, now: Date) {
-        guard state.features.wireguard else { return }
+        guard state.features.wireguard else {
+            probeLock.lock()
+            probeGeneration += 1
+            pendingProbeOutcome = nil
+            probeReachable = nil
+            probeCheckedAt = nil
+            probeCheckedPort = nil
+            probeNextDue = nil
+            probeLock.unlock()
+            return
+        }
         let port = state.wireguard.listenPort
 
         probeLock.lock()
-        // Apply a finished background probe on the engine thread.
+        let portChanged = probePort != nil && probePort != port
+        if portChanged {
+            probeReachable = nil
+            probeCheckedAt = nil
+            probeCheckedPort = nil
+            probeNextDue = nil
+            probePort = port
+        }
+        // Apply a finished background probe only if it belongs to the current
+        // port and generation.
         if let outcome = pendingProbeOutcome {
             pendingProbeOutcome = nil
-            probeLocal = outcome.local
-            probePublicIP = outcome.publicIP
-            probeReachable = outcome.reachable
-            probeDetail = outcome.detail
-            probeCheckedAt = now
-            let succeeded = outcome.publicIP != nil && outcome.local != nil
-            probeNextDue = now.addingTimeInterval(succeeded ? endpointRefreshInterval : endpointRetryInterval)
+            if outcome.generation == probeGeneration && outcome.port == port {
+                probeLocal = outcome.local
+                probePublicIP = outcome.publicIP
+                probeReachable = outcome.reachable
+                probeDetail = outcome.detail
+                probeCheckedAt = now
+                probeCheckedPort = outcome.port
+                let succeeded = outcome.publicIP != nil && outcome.local != nil
+                probeNextDue = now.addingTimeInterval(succeeded ? endpointRefreshInterval : endpointRetryInterval)
+            } else {
+                probeReachable = nil
+                probeCheckedAt = nil
+                probeCheckedPort = nil
+            }
         }
-        let portChanged = probePort != nil && probePort != port
         let due = !probeInFlight
             && (probeCheckedAt == nil || portChanged || (probeNextDue.map { now >= $0 } ?? true))
+        var generation = probeGeneration
         if due {
             probeInFlight = true
             probePort = port
+            probeGeneration += 1
+            generation = probeGeneration
         }
         probeLock.unlock()
         guard due else { return }
@@ -245,7 +278,14 @@ public final class DaemonEngine {
             } else {
                 detail = "lokale IP nicht ermittelbar"
             }
-            let outcome = ProbeOutcome(local: local, publicIP: publicIP, reachable: reachable, detail: detail)
+            let outcome = ProbeOutcome(
+                local: local,
+                publicIP: publicIP,
+                reachable: reachable,
+                detail: detail,
+                port: port,
+                generation: generation
+            )
             guard let self else { return }
             self.probeLock.lock()
             self.pendingProbeOutcome = outcome

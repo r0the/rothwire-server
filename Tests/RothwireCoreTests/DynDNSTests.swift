@@ -117,7 +117,7 @@ final class DynDNSTests: XCTestCase {
         let system = makeHealthySystem(state: state)
         let evaluator = CheckEvaluator(paths: system.paths)
         let info = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.1.10", interface: "en0",
-                                publicReachable: true, detail: nil, checkedAt: Date())
+                                publicReachable: true, detail: nil, checkedAt: Date(), port: 51820)
 
         let pending = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime,
                                          endpoint: info, dyndns: nil, isRoot: false)

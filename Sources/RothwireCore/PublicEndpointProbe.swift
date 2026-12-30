@@ -106,25 +106,32 @@ public struct PublicEndpointProbe: Sendable {
         }
         let script = """
         cap=$(mktemp "${TMPDIR:-/tmp}/rothwire-wgprobe.XXXXXX") || exit 1
-        /usr/sbin/tcpdump -n -q -t -l -i \(interface) -c 1 'udp and dst port \(port) and not src net 192.168.0.0/16 and not src net 10.0.0.0/8 and not src net 172.16.0.0/12' >"$cap" 2>/dev/null &
+        /usr/sbin/tcpdump -n -q -t -l -i \(interface) -c 1 'udp and dst host \(publicIP) and dst port \(port) and not src net 192.168.0.0/16 and not src net 10.0.0.0/8 and not src net 172.16.0.0/12' >"$cap" 2>/dev/null &
         tp=$!
         sleep 0.3
-        /usr/bin/curl -fsS -m 3 -H 'Accept: application/json' '\(Self.udpProbeService)?host=\(publicIP):\(port)&max_nodes=2' >/dev/null 2>&1
+        probe_ok=0
+        if /usr/bin/curl -fsS -m 3 -H 'Accept: application/json' '\(Self.udpProbeService)?host=\(publicIP):\(port)&max_nodes=2' >/dev/null 2>&1; then
+            probe_ok=1
+        fi
         n=0
         while [ $n -lt 12 ]; do
-            if [ -s "$cap" ]; then break; fi
+            if [ "$probe_ok" -eq 1 ] && [ -s "$cap" ]; then break; fi
             sleep 0.4
             n=$((n+1))
         done
         kill "$tp" 2>/dev/null
         wait "$tp" 2>/dev/null
+        if [ "$probe_ok" -ne 1 ]; then
+            rm -f "$cap"
+            exit 1
+        fi
         cat "$cap" 2>/dev/null
         rm -f "$cap"
         """
         let result = runner.run("/bin/sh", ["-c", script], timeout: 14)
         let captured = result.stdout.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
             .first { $0.contains("UDP") }
-        if let captured {
+        if result.ok, let captured {
             return (true, "UDP-Probe von außen empfangen: \(captured)")
         }
         if !result.ok && result.exitCode == 124 {

@@ -134,6 +134,8 @@ public struct EndpointInfo: Codable, Equatable, Sendable {
     /// Short human-readable detail about the probe.
     public var detail: String?
     public var checkedAt: Date?
+    /// UDP port for which `publicReachable` was actually measured.
+    public var port: Int?
 
     public init(
         publicIP: String? = nil,
@@ -141,7 +143,8 @@ public struct EndpointInfo: Codable, Equatable, Sendable {
         interface: String? = nil,
         publicReachable: Bool? = nil,
         detail: String? = nil,
-        checkedAt: Date? = nil
+        checkedAt: Date? = nil,
+        port: Int? = nil
     ) {
         self.publicIP = publicIP
         self.localIP = localIP
@@ -149,6 +152,7 @@ public struct EndpointInfo: Codable, Equatable, Sendable {
         self.publicReachable = publicReachable
         self.detail = detail
         self.checkedAt = checkedAt
+        self.port = port
     }
 }
 
@@ -211,7 +215,7 @@ public enum WireGuardConfig {
             settings: settings,
             publicIP: info?.publicIP,
             localIP: info?.localIP,
-            publicReachable: info?.publicReachable,
+            publicReachable: info?.port == settings.listenPort ? info?.publicReachable : nil,
             dynDNS: dynDNS
         )
     }

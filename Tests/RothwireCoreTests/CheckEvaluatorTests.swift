@@ -289,7 +289,7 @@ final class CheckEvaluatorTests: XCTestCase {
         let system = makeHealthySystem(state: state)
         let evaluator = CheckEvaluator(paths: system.paths)
         let info = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.50.10", interface: "en0",
-                                publicReachable: true, detail: "UDP-Probe von außen empfangen", checkedAt: Date())
+                                publicReachable: true, detail: "UDP-Probe von außen empfangen", checkedAt: Date(), port: 51820)
         let results = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime,
                                          endpoint: info, isRoot: false)
         byID(results) { id in
@@ -302,7 +302,7 @@ final class CheckEvaluatorTests: XCTestCase {
 
         let blocked = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.50.10", interface: "en0",
                                    publicReachable: false, detail: "keine UDP-Probe auf Port 51820 empfangen",
-                                   checkedAt: Date())
+                                   checkedAt: Date(), port: 51820)
         let blockedResults = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime,
                                                 endpoint: blocked, isRoot: false)
         byID(blockedResults) { id in

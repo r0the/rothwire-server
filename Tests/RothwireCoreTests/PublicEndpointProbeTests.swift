@@ -62,6 +62,19 @@ final class PublicEndpointProbeTests: XCTestCase {
         XCTAssertTrue(silent.didRun("/bin/sh", containing: "check-host.net"))
     }
 
+    func testReachabilityRequiresSuccessfulProbeAndMatchingDestination() {
+        let runner = FakeCommandRunner()
+        runner.stub("/bin/sh", result: CommandResult(
+            exitCode: 1,
+            stdout: "IP 81.6.41.187.41234 > 198.51.100.23.51820: UDP, length 12\n"
+        ))
+        let result = PublicEndpointProbe(runner: runner).probePublicReachability(
+            publicIP: "198.51.100.23", port: 51820, interface: "en0"
+        )
+        XCTAssertFalse(result.reachable)
+        XCTAssertTrue(runner.didRun("/bin/sh", containing: "dst host 198.51.100.23"))
+    }
+
     func testReachabilityProbeRejectsInvalidParameters() {
         let runner = FakeCommandRunner()
         let probe = PublicEndpointProbe(runner: runner)

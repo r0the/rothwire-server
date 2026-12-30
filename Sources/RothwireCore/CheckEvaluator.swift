@@ -468,10 +468,11 @@ public struct CheckEvaluator: Sendable {
 
         // Public IP and reachability through the public IP (probe done by the daemon).
         let port = state.wireguard.listenPort
+        let reachable = endpoint?.port == port ? endpoint?.publicReachable : nil
         if let publicIP = endpoint?.publicIP {
             out.append(make("wg.publicip", "WireGuard", "Öffentliche IP", feature: .wireguard, state: .ok,
                             desired: "öffentliche IPv4 ermittelt", actual: publicIP))
-            switch endpoint?.publicReachable {
+            switch reachable {
             case .some(true):
                 out.append(make("wg.endpoint.reachable", "WireGuard", "Endpoint über öffentliche IP erreichbar", feature: .wireguard, state: .ok,
                                 desired: "UDP \(port) über \(publicIP) erreichbar",
