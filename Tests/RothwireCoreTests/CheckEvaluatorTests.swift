@@ -293,6 +293,26 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
+    func testDesiredFeatureStateLeavesActualStateUntouched() {
+        let check = CheckResult(
+            id: "vnc.service",
+            category: "VNC",
+            title: "Bildschirmfreigabe",
+            feature: .vnc,
+            state: .disabled,
+            desired: "deaktiviert",
+            actual: "Feature ist aus"
+        )
+        let result = CheckEvaluator.desiredFeatureState(
+            checks: [check],
+            feature: .vnc,
+            enabled: true
+        )
+        XCTAssertEqual(result[0].desired, "Dienst aktiviert")
+        XCTAssertEqual(result[0].state, .disabled)
+        XCTAssertEqual(result[0].actual, "Feature ist aus")
+    }
+
     func testWireGuardTunnelDown() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags(wireguard: true)))
         system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iUDP"],

@@ -109,6 +109,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
     public var endpoint: EndpointInfo?
     /// Last DynDNS update result (no credentials).
     public var dyndns: DynDNSStatus?
+    /// Revision of the desired state used for this snapshot.
+    public var stateRevision: String?
 
     public init(
         generatedAt: Date,
@@ -120,7 +122,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         latestReconcile: ReconcileInfo? = nil,
         wireguard: WireGuardRuntime? = nil,
         endpoint: EndpointInfo? = nil,
-        dyndns: DynDNSStatus? = nil
+        dyndns: DynDNSStatus? = nil,
+        stateRevision: String? = nil
     ) {
         self.generatedAt = generatedAt
         self.daemon = daemon
@@ -132,6 +135,7 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         self.wireguard = wireguard
         self.endpoint = endpoint
         self.dyndns = dyndns
+        self.stateRevision = stateRevision
     }
 
     /// Worst state among active (non-disabled) checks.

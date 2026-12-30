@@ -160,6 +160,17 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(published, "Probe-Ergebnis sollte nach kurzer Zeit im Status stehen")
     }
 
+    func testEnginePublishesDesiredStateRevision() throws {
+        let paths = makeTempPaths()
+        let state = makeTestState(features: FeatureFlags())
+        try StateStore(paths: paths).save(state)
+        let engine = DaemonEngine(paths: paths, runner: FakeCommandRunner(), checkInterval: 1)
+        engine.tick()
+        let snapshot = try XCTUnwrap(StatusStore(paths: paths).load())
+        let data = try Data(contentsOf: paths.stateFileURL)
+        XCTAssertEqual(snapshot.stateRevision, StateStore.revision(for: data))
+    }
+
     func testEngineWithoutStateWritesEmptySnapshot() throws {
         let paths = makeTempPaths()
         let runner = FakeCommandRunner()

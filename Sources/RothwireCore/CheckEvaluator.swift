@@ -852,6 +852,27 @@ private func pathErrno(_ path: String) -> Int32 {
 }
 
 public extension CheckEvaluator {
+    /// Applies only the desired side of a feature change. Actual check states
+    /// are deliberately left untouched so they can arrive asynchronously.
+    static func desiredFeatureState(
+        checks: [CheckResult],
+        feature: Feature,
+        enabled: Bool
+    ) -> [CheckResult] {
+        checks.map { check in
+            guard check.feature == feature else { return check }
+            var desired = check
+            if feature == .ssh && check.id == "ssh.service" {
+                desired.desired = enabled ? "aktiv, Port 22 lauscht" : "deaktiviert, Port 22 geschlossen"
+            } else if feature == .vnc && check.id == "vnc.service" {
+                desired.desired = enabled ? "Dienst aktiviert" : "deaktiviert"
+            } else if feature == .vnc && check.id == "vnc.listen" {
+                desired.desired = enabled ? "Port 5900 lauscht" : "Port 5900 geschlossen"
+            }
+            return desired
+        }
+    }
+
     /// Previews the desired state while a feature change is being saved. The
     /// actual state remains explicitly unchecked until the daemon publishes a
     /// fresh snapshot; only the desired values are changed immediately.
@@ -860,19 +881,12 @@ public extension CheckEvaluator {
         feature: Feature,
         enabled: Bool
     ) -> [CheckResult] {
-        checks.map { check in
+        desiredFeatureState(checks: checks, feature: feature, enabled: enabled).map { check in
             guard check.feature == feature else { return check }
             var preview = check
             let isServiceCheck = (feature == .ssh && check.id == "ssh.service")
                 || (feature == .vnc && (check.id == "vnc.service" || check.id == "vnc.listen"))
             if isServiceCheck {
-                if feature == .ssh {
-                    preview.desired = enabled ? "aktiv, Port 22 lauscht" : "deaktiviert, Port 22 geschlossen"
-                } else if check.id == "vnc.service" {
-                    preview.desired = enabled ? "Dienst aktiviert" : "deaktiviert"
-                } else {
-                    preview.desired = enabled ? "Port 5900 lauscht" : "Port 5900 geschlossen"
-                }
                 preview.state = .info
                 preview.actual = "noch nicht geprüft"
                 preview.hint = nil

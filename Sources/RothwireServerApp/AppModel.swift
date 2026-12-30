@@ -26,7 +26,6 @@ final class AppModel: ObservableObject {
     private var pendingCandidate: DesiredState?
     private var pendingFeatures: [Feature] = []
     private var toggleSaveInFlight = false
-    private var statusGenerationAtToggle: Date?
 
     private var apiClient: DaemonAPIClient { DaemonAPIClient() }
     private var statusStore: StatusStore { StatusStore(paths: paths) }
@@ -146,13 +145,11 @@ final class AppModel: ObservableObject {
     private func refreshStatus() {
         status = statusStore.load()
         // Deferred reconciles publish a new snapshot asynchronously. Keep the
-        // optimistic preview until that snapshot arrives.
+        // optimistic preview until the snapshot has the saved state revision.
         guard !toggleSaveInFlight, pendingCandidate != nil else { return }
-        guard let currentStatus = status else { return }
-        guard currentStatus.generatedAt != statusGenerationAtToggle else { return }
+        guard let currentRevision = stateRevision, status?.stateRevision == currentRevision else { return }
         pendingCandidate = nil
         pendingFeatures.removeAll()
-        statusGenerationAtToggle = nil
     }
 
     private func loadStateFromDisk() {
@@ -229,9 +226,6 @@ final class AppModel: ObservableObject {
     /// arrives while a request is running, only the latest candidate is saved
     /// next, using the revision returned by the previous request.
     private func queueToggleSave(_ candidate: DesiredState) {
-        if pendingCandidate == nil {
-            statusGenerationAtToggle = status?.generatedAt
-        }
         pendingCandidate = candidate
         guard !toggleSaveInFlight else { return }
         toggleSaveInFlight = true
@@ -243,7 +237,6 @@ final class AppModel: ObservableObject {
             toggleSaveInFlight = false
             pendingCandidate = nil
             pendingFeatures.removeAll()
-            statusGenerationAtToggle = nil
             saveError = "Daemon-API nicht verfügbar"
             loadStateFromDisk()
             return
@@ -269,7 +262,6 @@ final class AppModel: ObservableObject {
             guard let updated = result.state else {
                 self.pendingCandidate = nil
                 self.pendingFeatures.removeAll()
-                self.statusGenerationAtToggle = nil
                 self.saveError = result.errorMessage
                 self.loadStateFromDisk()
                 return
@@ -359,11 +351,20 @@ final class AppModel: ObservableObject {
         var checks = status.checks.filter {
             $0.feature == feature && !$0.id.hasPrefix("wg.peer.")
         }
-        if pendingFeatures.contains(feature), let candidate = pendingCandidate {
+        let enabled = state?.features[feature] ?? false
+        // Desired values always follow the current toggle synchronously.
+        checks = CheckEvaluator.desiredFeatureState(
+            checks: checks,
+            feature: feature,
+            enabled: enabled
+        )
+        if pendingFeatures.contains(feature), pendingCandidate != nil {
+            // Actual values remain explicitly pending until the daemon's
+            // revision-matched snapshot arrives.
             checks = CheckEvaluator.previewFeatureState(
                 checks: checks,
                 feature: feature,
-                enabled: candidate.features[feature]
+                enabled: enabled
             )
         }
         if !includeDisabled {

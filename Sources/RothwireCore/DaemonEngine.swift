@@ -647,7 +647,8 @@ public final class DaemonEngine {
             latestReconcile: latestReconcile,
             wireguard: lastRuntime,
             endpoint: state == nil ? nil : currentEndpointInfo,
-            dyndns: state.map { currentDynDNSStatus(for: $0) } ?? nil
+            dyndns: state.map { currentDynDNSStatus(for: $0) } ?? nil,
+            stateRevision: stateData.map { StateStore.revision(for: $0) }
         )
         do {
             try statusStore.save(snapshot)
