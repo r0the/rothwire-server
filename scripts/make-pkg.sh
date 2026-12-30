@@ -23,7 +23,21 @@ ROTHWIRE_USERS="${ROTHWIRE_USERS:-$ROTHWIRE_USER}"
 ROTHWIRE_INTERVAL="${ROTHWIRE_INTERVAL:-5}"
 DAEMON_LABEL="dev.r0the.rothwire.serverd"
 
-[ -n "$VERSION" ] || fail "could not determine version"
+# Template values are inserted into shell, plist, XML and HTML. Validate them
+# before sed so no shell command substitution or markup can be introduced.
+if ! printf '%s\n' "$ROTHWIRE_USER" | grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]{0,63}$'; then
+    fail "invalid ROTHWIRE_USER"
+fi
+if ! printf '%s\n' "$ROTHWIRE_USERS" | grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]{0,63}(,[A-Za-z_][A-Za-z0-9_.-]{0,63})*$'; then
+    fail "invalid ROTHWIRE_USERS"
+fi
+if ! printf '%s\n' "$ROTHWIRE_INTERVAL" | grep -Eq '^[1-9][0-9]{0,4}$' || [ "$ROTHWIRE_INTERVAL" -gt 86400 ]; then
+    fail "invalid ROTHWIRE_INTERVAL"
+fi
+if ! printf '%s\n' "$VERSION" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+([.-][A-Za-z0-9.-]+)?$'; then
+    fail "invalid VERSION"
+fi
+
 [ -d "$APP" ] || fail "app bundle not found: $APP (run scripts/make-bundle.sh first)"
 [ -f "$APP/Contents/Info.plist" ] || fail "app bundle has no Info.plist: $APP"
 [ -f Resources/dev.r0the.rothwire.serverd.plist.in ] || fail "missing launchd plist template"
