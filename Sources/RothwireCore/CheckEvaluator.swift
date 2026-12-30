@@ -26,6 +26,7 @@ public struct CheckEvaluator: Sendable {
         results += sshChecks(state: state, t: toolkit, isRoot: isRoot)
         results += vncChecks(state: state, t: toolkit, isRoot: isRoot)
         results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, endpoint: endpoint, dyndns: dyndns, isRoot: isRoot, now: now)
+        results += dyndnsChecks(state: state, endpoint: endpoint, dyndns: dyndns)
         results += opencodeChecks(state: state, t: toolkit)
         results += macChecks(state: state, t: toolkit)
         results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
@@ -468,44 +469,6 @@ public struct CheckEvaluator: Sendable {
                             hint: "Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(resolved.host)."))
         }
 
-        // DynDNS (only when enabled).
-        if state.dynDNS.enabled {
-            if let problem = state.dynDNS.validationError {
-                out.append(make("dyndns.config", "WireGuard", "DynDNS-Konfiguration", feature: .wireguard, state: .error,
-                                desired: "Update-URL und Hostname gültig", actual: problem,
-                                hint: "In den Einstellungen Update-URL, Hostname sowie Benutzername und Passwort prüfen."))
-            } else {
-                out.append(make("dyndns.config", "WireGuard", "DynDNS-Konfiguration", feature: .wireguard, state: .ok,
-                                desired: "Update-URL und Hostname gültig",
-                                actual: "\(state.dynDNS.trimmedHostname) über \(state.dynDNS.displayUpdateHost)"))
-            }
-            if let status = dyndns, let ok = status.ok {
-                if ok, let ip = status.ip {
-                    if let publicIP = endpoint?.publicIP, !publicIP.isEmpty, publicIP != ip {
-                        out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .warning,
-                                        desired: "Hostname zeigt auf die aktuelle öffentliche IP",
-                                        actual: "aktualisiert auf \(ip), öffentliche IP ist jetzt \(publicIP)",
-                                        hint: "Wird beim nächsten Durchlauf aktualisiert."))
-                    } else {
-                        out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .ok,
-                                        desired: "Hostname zeigt auf die aktuelle öffentliche IP",
-                                        actual: "\(status.hostname) → \(ip) aktualisiert"))
-                    }
-                } else {
-                    let message = status.message?.isEmpty == false ? status.message! : "unbekannter Fehler"
-                    out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .error,
-                                    desired: "Hostname zeigt auf die aktuelle öffentliche IP",
-                                    actual: "fehlgeschlagen: \(message)",
-                                    hint: "Update-URL, Benutzername/Passwort und Hostname prüfen."))
-                }
-            } else {
-                out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .info,
-                                desired: "Hostname zeigt auf die aktuelle öffentliche IP",
-                                actual: "noch nicht aktualisiert",
-                                hint: "Wird nach der nächsten Ermittlung der öffentlichen IP aktualisiert."))
-            }
-        }
-
         // Per-peer runtime.
         for peer in state.peers {
             let title = "Client \(peer.name)"
@@ -540,6 +503,49 @@ public struct CheckEvaluator: Sendable {
 
         if !state.features.wireguard {
             return out.map { disabledCopy($0, feature: .wireguard) }
+        }
+        return out
+    }
+
+    // MARK: - DynDNS
+
+    /// Checks for the optional DynDNS update (shown on the DynDNS page).
+    private func dyndnsChecks(state: DesiredState, endpoint: EndpointInfo?, dyndns: DynDNSStatus?) -> [CheckResult] {
+        guard state.dynDNS.enabled else { return [] }
+        var out: [CheckResult] = []
+        if let problem = state.dynDNS.validationError {
+            out.append(make("dyndns.config", "DynDNS", "DynDNS-Konfiguration", state: .error,
+                            desired: "Update-URL und Hostname gültig", actual: problem,
+                            hint: "Update-URL, Hostname sowie Benutzername und Passwort prüfen."))
+        } else {
+            out.append(make("dyndns.config", "DynDNS", "DynDNS-Konfiguration", state: .ok,
+                            desired: "Update-URL und Hostname gültig",
+                            actual: "\(state.dynDNS.trimmedHostname) über \(state.dynDNS.displayUpdateHost)"))
+        }
+        if let status = dyndns, let ok = status.ok {
+            if ok, let ip = status.ip {
+                if let publicIP = endpoint?.publicIP, !publicIP.isEmpty, publicIP != ip {
+                    out.append(make("dyndns.update", "DynDNS", "DynDNS-Update", state: .warning,
+                                    desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                    actual: "aktualisiert auf \(ip), öffentliche IP ist jetzt \(publicIP)",
+                                    hint: "Wird beim nächsten Durchlauf aktualisiert."))
+                } else {
+                    out.append(make("dyndns.update", "DynDNS", "DynDNS-Update", state: .ok,
+                                    desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                    actual: "\(status.hostname) → \(ip) aktualisiert"))
+                }
+            } else {
+                let message = status.message?.isEmpty == false ? status.message! : "unbekannter Fehler"
+                out.append(make("dyndns.update", "DynDNS", "DynDNS-Update", state: .error,
+                                desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                actual: "fehlgeschlagen: \(message)",
+                                hint: "Update-URL, Benutzername/Passwort und Hostname prüfen."))
+            }
+        } else {
+            out.append(make("dyndns.update", "DynDNS", "DynDNS-Update", state: .info,
+                            desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                            actual: "noch nicht aktualisiert",
+                            hint: "Wird nach der nächsten Ermittlung der öffentlichen IP aktualisiert."))
         }
         return out
     }
@@ -716,10 +722,10 @@ public struct CheckEvaluator: Sendable {
 
         let foreignServices = t.foreignWireGuardServiceLabels()
         if foreignServices.isEmpty {
-            out.append(make("system.conflict.services", "System", "Fremde WireGuard-Dienste", state: .ok,
+            out.append(make("system.conflict.services", "System", "Fremde WireGuard-Dienste", feature: .wireguard, state: .ok,
                             desired: "kein fremder WireGuard-Manager", actual: "keine gefunden"))
         } else {
-            out.append(make("system.conflict.services", "System", "Fremde WireGuard-Dienste", state: .warning,
+            out.append(make("system.conflict.services", "System", "Fremde WireGuard-Dienste", feature: .wireguard, state: .warning,
                             desired: "kein fremder WireGuard-Manager", actual: foreignServices.joined(separator: ", "),
                             hint: "Fremde WireGuard-Dienste können dasselbe Tunnelnetz verwalten. Sie werden nicht automatisch entfernt."))
         }
@@ -732,15 +738,17 @@ public struct CheckEvaluator: Sendable {
             var parts: [String] = []
             if !foreignSockets.isEmpty { parts.append("Sockets: \(foreignSockets.joined(separator: ", "))") }
             if processCount > expectedProcesses { parts.append("\(processCount) wireguard-go-Prozesse") }
-            out.append(make("system.conflict.wireguard", "System", "Fremde WireGuard-Interfaces", state: .warning,
+            out.append(make("system.conflict.wireguard", "System", "Fremde WireGuard-Interfaces", feature: .wireguard, state: .warning,
                             desired: "nur ein WireGuard-Manager", actual: parts.joined(separator: "; "),
                             hint: "Nur ein Prozess darf das Tunnelnetz verwalten. Fremde Interfaces werden nicht automatisch beendet."))
         } else {
-            out.append(make("system.conflict.wireguard", "System", "Fremde WireGuard-Interfaces", state: .ok,
+            out.append(make("system.conflict.wireguard", "System", "Fremde WireGuard-Interfaces", feature: .wireguard, state: .ok,
                             desired: "nur ein WireGuard-Manager", actual: "keine fremden Interfaces"))
         }
 
-        _ = state
+        if !state.features.wireguard {
+            return out.map { disabledCopy($0, feature: .wireguard) }
+        }
         return out
     }
 }

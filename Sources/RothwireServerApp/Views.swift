@@ -37,9 +37,11 @@ func stateText(_ state: CheckState) -> String {
 enum AppPage: String, CaseIterable, Identifiable {
     case clients
     case wireguard
+    case dyndns
     case ssh
     case vnc
     case opencode
+    case system
     case settings
 
     var id: String { rawValue }
@@ -50,7 +52,9 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .vnc: return "VNC"
         case .wireguard: return "WireGuard"
         case .clients: return "Clients"
+        case .dyndns: return "DynDNS"
         case .opencode: return "OpenCode"
+        case .system: return "System"
         case .settings: return "Einstellungen"
         }
     }
@@ -61,7 +65,9 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .vnc: return "display"
         case .wireguard: return "lock.shield"
         case .clients: return "laptopcomputer.and.iphone"
+        case .dyndns: return "network"
         case .opencode: return "chevron.left.forwardslash.chevron.right"
+        case .system: return "gearshape.2"
         case .settings: return "gearshape"
         }
     }
@@ -70,10 +76,12 @@ enum AppPage: String, CaseIterable, Identifiable {
         switch self {
         case .ssh: return "Remote Login im LAN und über WireGuard, nur mit Schlüssel."
         case .vnc: return "Bildschirmfreigabe im LAN und über WireGuard."
-        case .wireguard: return "Server-Tunnel und Client-Profile."
+        case .wireguard: return "Server-Tunnel, Client-Profile und fremde WireGuard-Dienste."
         case .clients: return "Clients anlegen, Status überwachen und Konfigurationen als .conf sichern."
+        case .dyndns: return "Hostname automatisch auf die aktuelle öffentliche IP aktualisieren."
         case .opencode: return "Überwachung des OpenCode-Servers auf diesem Mac."
-        case .settings: return "Benutzer, WireGuard-Einstellungen, Dateien und Systemchecks."
+        case .system: return "Systemchecks, Dateien und Versionen."
+        case .settings: return "Benutzer und WireGuard-Einstellungen."
         }
     }
 
@@ -83,7 +91,7 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .vnc: return .vnc
         case .wireguard: return .wireguard
         case .opencode: return .opencode
-        case .clients, .settings: return nil
+        case .clients, .dyndns, .system, .settings: return nil
         }
     }
 }
@@ -127,10 +135,14 @@ struct ContentView: View {
                         FeaturePageView(page: .vnc, feature: .vnc)
                     case .wireguard:
                         FeaturePageView(page: .wireguard, feature: .wireguard)
+                    case .dyndns:
+                        DynDNSView()
                     case .clients:
                         ClientsView()
                     case .opencode:
                         FeaturePageView(page: .opencode, feature: .opencode)
+                    case .system:
+                        SystemView()
                     case .settings:
                         SettingsView()
                     }
@@ -234,8 +246,14 @@ struct SidebarView: View {
     }
 
     private func sidebarStatus(for page: AppPage) -> CheckState? {
-        guard model.state != nil, let feature = page.feature else { return nil }
-        guard model.state?.features[feature] == true else { return .disabled }
+        guard let state = model.state else { return nil }
+        if page == .dyndns {
+            guard state.dynDNS.enabled else { return .disabled }
+            guard model.daemonReachable else { return .warning }
+            return model.dyndnsChecks.map(\.state).max() ?? .ok
+        }
+        guard let feature = page.feature else { return nil }
+        guard state.features[feature] else { return .disabled }
         guard model.daemonReachable else { return .warning }
         return model.featureChecks(feature).map(\.state).max() ?? .ok
     }
@@ -838,6 +856,177 @@ private let clientDateFormatter: DateFormatter = {
     return formatter
 }()
 
+// MARK: - DynDNS
+
+struct DynDNSView: View {
+    @EnvironmentObject private var model: AppModel
+    @State private var enabled = false
+    @State private var hostname = ""
+    @State private var updateURL = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var message: String?
+    @State private var messageIsError = false
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageHeaderCard(symbol: AppPage.dyndns.symbol, title: AppPage.dyndns.title, subtitle: AppPage.dyndns.subtitle, tint: .accentColor)
+                GlassPanel {
+                    VStack(alignment: .leading, spacing: 12) {
+                        Toggle("DynDNS aktiv", isOn: $enabled)
+                            .toggleStyle(.switch)
+                        field("Hostname") {
+                            TextField("z. B. mac.example.com", text: $hostname)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        field("Update-URL") {
+                            TextField("https://dynupdate.example.com/nic/update", text: $updateURL)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        field("Benutzername") {
+                            TextField("", text: $username)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        field("Passwort") {
+                            SecureField("", text: $password)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        HStack(spacing: 10) {
+                            Button("Übernehmen") { apply() }
+                                .glassButton(prominent: true)
+                            if let message {
+                                Text(message)
+                                    .font(.callout)
+                                    .foregroundStyle(messageIsError ? .red : .secondary)
+                            }
+                        }
+                        Text("Ohne Platzhalter wird die Update-URL nach DynDNS2-Protokoll mit den Parametern hostname und myip aufgerufen, Anmeldung per Basic-Auth. Alternativ {hostname} und {ip} in der URL verwenden. Ist DynDNS aktiv, verwenden Client-Profile den Hostnamen als Endpoint. Aktuell: \(model.endpointDisplay).")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                checksContent
+            }
+            .padding(20)
+        }
+        .onAppear { syncFromState() }
+        .onChange(of: model.state) { _, _ in syncFromState() }
+    }
+
+    @ViewBuilder
+    private var checksContent: some View {
+        if model.daemonReachable, model.status != nil {
+            if !model.dyndnsChecks.isEmpty {
+                ChecksPanel(title: "Checks", checks: model.dyndnsChecks)
+            } else if !enabled {
+                GlassPanel {
+                    Label("DynDNS ist aus. Nach dem Aktivieren erscheinen hier die Checks.", systemImage: "power")
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                }
+            } else {
+                GlassPanel {
+                    Text("Noch keine Checks – sobald der Hintergrunddienst den Zustand gelesen hat, erscheinen sie hier.")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } else {
+            GlassPanel {
+                Label("Noch keine Checks – sobald der Hintergrunddienst läuft, erscheinen sie hier.", systemImage: "clock")
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
+    private func syncFromState() {
+        guard let state = model.state else { return }
+        enabled = state.dynDNS.enabled
+        hostname = state.dynDNS.hostname
+        updateURL = state.dynDNS.updateURL
+        username = state.dynDNS.username
+        password = state.dynDNS.password
+    }
+
+    private func apply() {
+        if let error = model.applyDynDNS(
+            enabled: enabled,
+            updateURL: updateURL,
+            username: username,
+            password: password,
+            hostname: hostname
+        ) {
+            message = error
+            messageIsError = true
+        } else {
+            message = "Gespeichert – der Dienst wendet die Änderungen an."
+            messageIsError = false
+        }
+    }
+
+    @ViewBuilder
+    private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Text(title).font(.caption).foregroundStyle(.secondary)
+            content()
+        }
+    }
+}
+
+// MARK: - System
+
+struct SystemView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        ScrollView {
+            VStack(alignment: .leading, spacing: 16) {
+                PageHeaderCard(symbol: AppPage.system.symbol, title: AppPage.system.title, subtitle: AppPage.system.subtitle, tint: .accentColor)
+                SystemChecksSection()
+                GlassPanel {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text("Dateien").font(.headline)
+                        InfoRow(label: "Zustand", value: model.paths.stateFileURL.path)
+                        InfoRow(label: "Status", value: model.paths.statusFileURL.path)
+                        if let daemon = model.status?.daemon {
+                            InfoRow(label: "Hintergrunddienst", value: "Version \(daemon.version), PID \(daemon.pid)")
+                        }
+                        InfoRow(label: "App", value: "Version \(rothwireVersion)")
+                    }
+                }
+            }
+            .padding(20)
+        }
+    }
+}
+
+struct SystemChecksSection: View {
+    @EnvironmentObject private var model: AppModel
+
+    private var groups: [CategoryChecks] {
+        guard let status = model.status, model.daemonReachable else { return [] }
+        let active = status.checks.filter { $0.feature == nil && $0.state != .disabled && $0.category != "DynDNS" }
+        let ordered = ["macOS", "System"]
+        let categories = ordered.filter { category in active.contains { $0.category == category } }
+            + Array(Set(active.map(\.category)).subtracting(ordered)).sorted()
+        return categories.map { category in
+            CategoryChecks(id: category, checks: active.filter { $0.category == category })
+        }
+    }
+
+    var body: some View {
+        if !groups.isEmpty {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("Systemchecks").font(.headline).padding(.horizontal, 4)
+                ForEach(groups) { group in
+                    ChecksPanel(title: group.id, checks: group.checks)
+                }
+            }
+        }
+    }
+}
+
 // MARK: - Settings
 
 private struct CategoryChecks: Identifiable {
@@ -851,11 +1040,6 @@ struct SettingsView: View {
     @State private var endpoint = ""
     @State private var portText = ""
     @State private var dns = ""
-    @State private var dynDNSEnabled = false
-    @State private var dynDNSUpdateURL = ""
-    @State private var dynDNSUsername = ""
-    @State private var dynDNSPassword = ""
-    @State private var dynDNSHostname = ""
     @State private var message: String?
     @State private var messageIsError = false
 
@@ -894,31 +1078,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Ist DynDNS aktiv, hat der DynDNS-Hostname Vorrang. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
-                            .font(.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    group("DynDNS") {
-                        Toggle("DynDNS aktiv", isOn: $dynDNSEnabled)
-                            .toggleStyle(.switch)
-                        labeled("Hostname") {
-                            TextField("z. B. mac.example.com", text: $dynDNSHostname)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        labeled("Update-URL") {
-                            TextField("https://dynupdate.example.com/nic/update", text: $dynDNSUpdateURL)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        labeled("Benutzername") {
-                            TextField("", text: $dynDNSUsername)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        labeled("Passwort") {
-                            SecureField("", text: $dynDNSPassword)
-                                .textFieldStyle(.roundedBorder)
-                        }
-                        Text("Ohne Platzhalter wird die Update-URL nach DynDNS2-Protokoll mit den Parametern hostname und myip aufgerufen, Anmeldung per Basic-Auth. Alternativ {hostname} und {ip} in der URL verwenden. Ist DynDNS aktiv, verwenden Client-Profile den Hostnamen als Endpoint; die öffentliche IP wird vorher geprüft.")
+                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Ist DynDNS aktiv (eigene Seite), hat der DynDNS-Hostname Vorrang. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -932,15 +1092,6 @@ struct SettingsView: View {
                                 .foregroundStyle(messageIsError ? .red : .secondary)
                         }
                     }
-                    systemChecksSection
-                    group("Dateien") {
-                        InfoRow(label: "Zustand", value: model.paths.stateFileURL.path)
-                        InfoRow(label: "Status", value: model.paths.statusFileURL.path)
-                        if let daemon = model.status?.daemon {
-                            InfoRow(label: "Hintergrunddienst", value: "Version \(daemon.version), PID \(daemon.pid)")
-                        }
-                        InfoRow(label: "App", value: "Version \(rothwireVersion)")
-                    }
                     eventsSection
                 }
             }
@@ -948,29 +1099,6 @@ struct SettingsView: View {
         }
         .onAppear { syncFromState() }
         .onChange(of: model.state) { _, _ in syncFromState() }
-    }
-
-    private var systemCheckGroups: [CategoryChecks] {
-        guard let status = model.status, model.daemonReachable else { return [] }
-        let active = status.checks.filter { $0.feature == nil && $0.state != .disabled }
-        let ordered = ["macOS", "System"]
-        let categories = ordered.filter { category in active.contains { $0.category == category } }
-            + Array(Set(active.map(\.category)).subtracting(ordered)).sorted()
-        return categories.map { category in
-            CategoryChecks(id: category, checks: active.filter { $0.category == category })
-        }
-    }
-
-    @ViewBuilder
-    private var systemChecksSection: some View {
-        if !systemCheckGroups.isEmpty {
-            VStack(alignment: .leading, spacing: 10) {
-                Text("Systemchecks").font(.headline).padding(.horizontal, 4)
-                ForEach(systemCheckGroups) { group in
-                    ChecksPanel(title: group.id, checks: group.checks)
-                }
-            }
-        }
     }
 
     @ViewBuilder
@@ -1003,25 +1131,10 @@ struct SettingsView: View {
         endpoint = state.wireguard.endpoint
         portText = String(state.wireguard.listenPort)
         dns = state.wireguard.dns
-        dynDNSEnabled = state.dynDNS.enabled
-        dynDNSUpdateURL = state.dynDNS.updateURL
-        dynDNSUsername = state.dynDNS.username
-        dynDNSPassword = state.dynDNS.password
-        dynDNSHostname = state.dynDNS.hostname
     }
 
     private func apply() {
-        if let error = model.applySettings(
-            users: usersText,
-            endpoint: endpoint,
-            port: portText,
-            dns: dns,
-            dynDNSEnabled: dynDNSEnabled,
-            dynDNSUpdateURL: dynDNSUpdateURL,
-            dynDNSUsername: dynDNSUsername,
-            dynDNSPassword: dynDNSPassword,
-            dynDNSHostname: dynDNSHostname
-        ) {
+        if let error = model.applySettings(users: usersText, endpoint: endpoint, port: portText, dns: dns) {
             message = error
             messageIsError = true
         } else {

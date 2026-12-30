@@ -123,6 +123,8 @@ final class DynDNSTests: XCTestCase {
                                          endpoint: info, dyndns: nil, isRoot: false)
         byID(pending) { id in
             XCTAssertEqual(id["dyndns.config"]?.state, .ok)
+            XCTAssertEqual(id["dyndns.config"]?.category, "DynDNS")
+            XCTAssertNil(id["dyndns.config"]?.feature)
             XCTAssertEqual(id["dyndns.config"]?.actual, "mac.example.test über dyn.example.test")
             XCTAssertEqual(id["dyndns.update"]?.state, .info)
             XCTAssertEqual(id["wg.endpoint"]?.state, .ok)

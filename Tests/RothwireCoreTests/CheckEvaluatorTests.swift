@@ -180,7 +180,8 @@ final class CheckEvaluatorTests: XCTestCase {
         XCTAssertFalse(featureChecks.isEmpty)
         XCTAssertTrue(featureChecks.allSatisfy { $0.state == .disabled })
         XCTAssertEqual(results.first { $0.id == "macos.sleep" }?.state, .disabled)
-        XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.state, .ok)
+        XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.state, .disabled)
+        XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.feature, .wireguard)
     }
 
     func testWireGuardTunnelDown() {

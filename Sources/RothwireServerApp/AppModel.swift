@@ -177,6 +177,15 @@ final class AppModel: ObservableObject {
         return status.check(id: "wg.peer.\(peer.id.uuidString)")
     }
 
+    var dyndnsEnabled: Bool {
+        state?.dynDNS.enabled ?? false
+    }
+
+    var dyndnsChecks: [CheckResult] {
+        guard let status, daemonReachable else { return [] }
+        return status.checks.filter { $0.category == "DynDNS" && $0.state != .disabled }
+    }
+
     // MARK: - OpenCode
 
     var opencodeServiceURL: String {
@@ -205,17 +214,7 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func applySettings(
-        users: String,
-        endpoint: String,
-        port: String,
-        dns: String,
-        dynDNSEnabled: Bool,
-        dynDNSUpdateURL: String,
-        dynDNSUsername: String,
-        dynDNSPassword: String,
-        dynDNSHostname: String
-    ) -> String? {
+    func applySettings(users: String, endpoint: String, port: String, dns: String) -> String? {
         guard var state else { return "Kein Zustand geladen." }
         let parsedUsers = DesiredState.sanitizedUsers(users.split(separator: ",").map { String($0) })
         guard !parsedUsers.isEmpty else { return "Mindestens einen gültigen Benutzernamen angeben." }
@@ -226,20 +225,39 @@ final class AppModel: ObservableObject {
         if !trimmedEndpoint.isEmpty && !WireGuardConfig.isValidEndpointHost(trimmedEndpoint) {
             return "Ungültiger Endpoint: nur Hostname oder IP, ohne Port und Schema."
         }
-        let dynDNS = DynDNSSettings(
-            enabled: dynDNSEnabled,
-            updateURL: dynDNSUpdateURL.trimmingCharacters(in: .whitespacesAndNewlines),
-            username: dynDNSUsername.trimmingCharacters(in: .whitespacesAndNewlines),
-            password: dynDNSPassword,
-            hostname: dynDNSHostname.trimmingCharacters(in: .whitespacesAndNewlines)
-        )
-        if let problem = dynDNS.validationError {
-            return "DynDNS: \(problem)"
-        }
         state.users = parsedUsers
         state.wireguard.endpoint = trimmedEndpoint
         state.wireguard.listenPort = portNumber
         state.wireguard.dns = dns.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.state = state
+        do {
+            try stateStore.save(state)
+            saveError = nil
+            stateModDate = stateModificationDate()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func applyDynDNS(
+        enabled: Bool,
+        updateURL: String,
+        username: String,
+        password: String,
+        hostname: String
+    ) -> String? {
+        guard var state else { return "Kein Zustand geladen." }
+        let dynDNS = DynDNSSettings(
+            enabled: enabled,
+            updateURL: updateURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: username.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: password,
+            hostname: hostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if let problem = dynDNS.validationError {
+            return "DynDNS: \(problem)"
+        }
         state.dynDNS = dynDNS
         self.state = state
         do {
