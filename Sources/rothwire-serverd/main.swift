@@ -71,13 +71,14 @@ let paths = RothwirePaths(
 // Make sure a status directory exists even before the first state arrives.
 try? FileManager.default.createDirectory(at: paths.statusDirectory, withIntermediateDirectories: true)
 
+let runner = ProcessCommandRunner()
 let engine = DaemonEngine(
     paths: paths,
     tools: ToolPaths(directory: paths.toolsDirectory),
-    runner: ProcessCommandRunner(),
+    runner: runner,
     checkInterval: interval
 )
-let apiServer = DaemonAPIServer(engine: engine, ownerUID: ownerUID)
+let apiServer = DaemonAPIServer(engine: engine, runner: runner)
 do {
     try apiServer.start()
 } catch {

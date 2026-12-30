@@ -70,6 +70,10 @@ final class AppModel: ObservableObject {
         return status.overallState
     }
 
+    var accessDenied: Bool {
+        stateError?.hasPrefix("Zugriff verweigert:") == true
+    }
+
     var menuBarSymbol: String {
         if !daemonReachable { return "questionmark.circle" }
         switch overallState {
@@ -80,6 +84,7 @@ final class AppModel: ObservableObject {
     }
 
     var headline: String {
+        if accessDenied { return text("Zugriff verweigert") }
         if stateError != nil { return text("Zustand fehlerhaft – Details unten") }
         if state == nil { return text("Noch nicht eingerichtet") }
         if !daemonReachable { return text("Hintergrunddienst nicht erreichbar") }

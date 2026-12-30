@@ -8,7 +8,8 @@ public final class DaemonAPIServer {
     )
 
     private let engine: DaemonEngine
-    private let ownerUID: uid_t
+    private let runner: CommandRunning
+    private let adminGroup: String
     public let socketURL: URL
     private let lock = NSLock()
     private var listener: Int32 = -1
@@ -17,11 +18,13 @@ public final class DaemonAPIServer {
 
     public init(
         engine: DaemonEngine,
-        ownerUID: uid_t,
+        runner: CommandRunning = ProcessCommandRunner(),
+        adminGroup: String = "admin",
         socketURL: URL = DaemonAPIServer.defaultSocketURL
     ) {
         self.engine = engine
-        self.ownerUID = ownerUID
+        self.runner = runner
+        self.adminGroup = adminGroup
         self.socketURL = socketURL
     }
 
@@ -92,7 +95,15 @@ public final class DaemonAPIServer {
 
     private func handle(_ connection: Int32) {
         defer { close(connection) }
-        guard (try? DaemonAPISocket.peerUID(for: connection)) == ownerUID else {
+        let peerUID: uid_t
+        do {
+            peerUID = try DaemonAPISocket.peerUID(for: connection)
+        } catch {
+            sendUnauthorized(connection)
+            return
+        }
+        guard isAuthorized(peerUID: peerUID) else {
+            sendUnauthorized(connection)
             return
         }
         do {
@@ -110,5 +121,32 @@ public final class DaemonAPIServer {
             )
             try? DaemonAPISocket.writeFrame(response, to: connection)
         }
+    }
+
+    func isAuthorized(peerUID: uid_t) -> Bool {
+        if peerUID == 0 { return true }
+        guard let entry = getpwuid(peerUID), let namePointer = entry.pointee.pw_name else {
+            return false
+        }
+        return isAuthorized(username: String(cString: namePointer))
+    }
+
+    func isAuthorized(username: String) -> Bool {
+        guard !username.isEmpty else { return false }
+        let result = runner.run("/usr/bin/id", ["-Gn", username], timeout: 3)
+        guard result.ok else { return false }
+        let groups = result.stdout
+            .split(whereSeparator: { $0.isWhitespace })
+            .map(String.init)
+        return groups.contains(adminGroup)
+    }
+
+    private func sendUnauthorized(_ connection: Int32) {
+        let response = DaemonAPIResponse(
+            ok: false,
+            errorCode: "unauthorized",
+            error: "Administratorrechte in der \(adminGroup)-Gruppe erforderlich"
+        )
+        try? DaemonAPISocket.writeFrame(response, to: connection)
     }
 }

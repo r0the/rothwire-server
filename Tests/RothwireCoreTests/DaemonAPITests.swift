@@ -79,7 +79,10 @@ final class DaemonAPITests: XCTestCase {
         let engine = DaemonEngine(paths: paths, runner: FakeCommandRunner())
         let socketURL = URL(fileURLWithPath: NSTemporaryDirectory())
             .appendingPathComponent("ra-api-\(UUID().uuidString).sock")
-        let server = DaemonAPIServer(engine: engine, ownerUID: geteuid(), socketURL: socketURL)
+        let currentUser = try self.currentUser()
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/usr/bin/id", ["-Gn", currentUser.name], "staff admin\n")
+        let server = DaemonAPIServer(engine: engine, runner: runner, socketURL: socketURL)
         try server.start()
         defer { server.stop() }
 
@@ -91,5 +94,85 @@ final class DaemonAPITests: XCTestCase {
         let created = try client.setState(state, expectedRevision: nil, createOnly: true)
         XCTAssertTrue(created.exists)
         XCTAssertEqual(created.state, state)
+    }
+
+    func testAdminGroupMembershipAuthorizesUser() {
+        let engine = DaemonEngine(paths: makeTempPaths(), runner: FakeCommandRunner())
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/usr/bin/id", ["-Gn", "alice"], "staff admin\n")
+        let server = DaemonAPIServer(engine: engine, runner: runner)
+
+        XCTAssertTrue(server.isAuthorized(username: "alice"))
+        XCTAssertEqual(runner.invocations, ["/usr/bin/id -Gn alice"])
+    }
+
+    func testNonAdminGroupMembershipIsRejected() {
+        let engine = DaemonEngine(paths: makeTempPaths(), runner: FakeCommandRunner())
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/usr/bin/id", ["-Gn", "bob"], "staff notadmin\n")
+        let server = DaemonAPIServer(engine: engine, runner: runner)
+
+        XCTAssertFalse(server.isAuthorized(username: "bob"))
+    }
+
+    func testGroupLookupFailureIsRejected() {
+        let engine = DaemonEngine(paths: makeTempPaths(), runner: FakeCommandRunner())
+        let runner = FakeCommandRunner()
+        runner.stub(
+            "/usr/bin/id",
+            ["-Gn", "alice"],
+            result: CommandResult(exitCode: 1, stderr: "unknown user")
+        )
+        let server = DaemonAPIServer(engine: engine, runner: runner)
+
+        XCTAssertFalse(server.isAuthorized(username: "alice"))
+    }
+
+    func testRootIsAllowedWithoutGroupLookup() {
+        let engine = DaemonEngine(paths: makeTempPaths(), runner: FakeCommandRunner())
+        let runner = FakeCommandRunner()
+        let server = DaemonAPIServer(engine: engine, runner: runner)
+
+        XCTAssertTrue(server.isAuthorized(peerUID: 0))
+        XCTAssertTrue(runner.invocations.isEmpty)
+    }
+
+    func testNonAdminPeerReceivesUnauthorizedResponse() throws {
+        let currentUser = try self.currentUser()
+        guard currentUser.uid != 0 else {
+            throw XCTSkip("A non-root peer is required for this socket test")
+        }
+        let engine = DaemonEngine(paths: makeTempPaths(), runner: FakeCommandRunner())
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/usr/bin/id", ["-Gn", currentUser.name], "staff\n")
+        let socketURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ra-api-\(UUID().uuidString).sock")
+        let server = DaemonAPIServer(engine: engine, runner: runner, socketURL: socketURL)
+        try server.start()
+        defer { server.stop() }
+
+        let client = DaemonAPIClient(socketURL: socketURL)
+        XCTAssertThrowsError(try client.getState()) { error in
+            guard let apiError = error as? DaemonAPIError else {
+                XCTFail("Expected DaemonAPIError, got \(error)")
+                return
+            }
+            XCTAssertEqual(
+                apiError,
+                .unauthorized("Administratorrechte in der admin-Gruppe erforderlich")
+            )
+            XCTAssertEqual(
+                error.localizedDescription,
+                "Zugriff verweigert: Administratorrechte in der admin-Gruppe erforderlich"
+            )
+        }
+    }
+
+    private func currentUser() throws -> (uid: uid_t, name: String) {
+        let uid = geteuid()
+        guard let entry = getpwuid(uid), let namePointer = entry.pointee.pw_name else {
+            throw XCTSkip("The current user could not be resolved")
+        }
+        return (uid, String(cString: namePointer))
     }
 }

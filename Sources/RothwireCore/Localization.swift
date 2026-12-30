@@ -264,6 +264,7 @@ public struct AppLocalizer: Sendable {
         "Alle Checks OK": "All checks OK",
         "Fenster öffnen": "Open window",
         "Rothwire Server beenden": "Quit Rothwire Server",
+        "Zugriff verweigert": "Access denied",
 
         // Setup and state errors.
         "Remote-Zugang einrichten": "Set up remote access",
@@ -574,6 +575,7 @@ public struct AppLocalizer: Sendable {
         "Ungültiger Hostname": "Invalid hostname",
         "Benutzername oder Passwort zu lang": "User name or password is too long",
         "Zugriff verweigert: %@": "Access denied: %@",
+        "Administratorrechte in der admin-Gruppe erforderlich": "administrator membership in the admin group is required",
         "Ungültige API-Anfrage: %@": "Invalid API request: %@",
         "Zustand ungültig: %@": "State is invalid: %@",
         "State-Konflikt: %@": "State conflict: %@",

@@ -15,7 +15,8 @@ public struct RothwirePaths: Sendable {
     public var sshConfigDirectory: URL
     public var sshMainConfigURL: URL
     public var runDirectory: URL
-    /// UID allowed to use the daemon API. This is independent of the state file owner.
+    /// UID of the state owner, used for per-user services such as OpenCode.
+    /// Daemon API authorization is separately based on macOS admin-group membership.
     public var stateOwnerUID: uid_t
     /// Home of the state owner, used for per-user services such as OpenCode.
     public var userHomeDirectory: URL

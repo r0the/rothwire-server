@@ -48,7 +48,7 @@ Access: SSH and VNC are reachable on the LAN and via WireGuard. A restriction to
 | Path | Contents |
 | --- | --- |
 | `/Library/Application Support/Rothwire Server/state/state.json` | Authoritative state (`0600`, `root:wheel`): features, users, WireGuard settings, clients including keys. |
-| `/var/run/rothwire-serverd/api.sock` | Local daemon API; app and CLI access is restricted via peer UID authorization. |
+| `/var/run/rothwire-serverd/api.sock` | Local daemon API; app and CLI access requires membership in the macOS `admin` group (root remains allowed). |
 | `/Library/Application Support/Rothwire Server/status.json` | Status snapshot (`0644`, no secrets) for app and CLI. |
 | `/etc/wireguard/wg0.conf` | Managed server configuration (`0600`, root). |
 | `/etc/ssh/sshd_config.d/300-rothwire-server.conf` | Managed SSH drop-in. |
@@ -58,7 +58,7 @@ Access: SSH and VNC are reachable on the LAN and via WireGuard. A restriction to
 
 ## Security model
 
-The daemon runs as root and reads the root-owned state from the system directory. App and CLI modify it exclusively through the local daemon API; before each request, the server checks the peer UID of the owner selected during installation. The daemon strictly validates the state (usernames, keys, addresses, ports) and writes only named, managed files. The WireGuard keys and the DynDNS password are in the `0600` state file (the server key additionally in `wg0.conf` with `0600` root); no Keychain is used so that everything can be traced in the terminal. Credentials and the update URL are passed to the `curl` invocation via STDIN configuration, not as a command-line argument; the status snapshot contains no credentials.
+The daemon runs as root and reads the root-owned state from the system directory. App and CLI modify it exclusively through the local daemon API; before each request, the server checks the peer UID and requires membership in the macOS `admin` group. The installation owner remains responsible for the state and per-user OpenCode service. The daemon strictly validates the state (usernames, keys, addresses, ports) and writes only named, managed files. The WireGuard keys and the DynDNS password are in the `0600` state file (the server key additionally in `wg0.conf` with `0600` root); no Keychain is used so that everything can be traced in the terminal. Credentials and the update URL are passed to the `curl` invocation via STDIN configuration, not as a command-line argument; the status snapshot contains no credentials.
 
 ## Building and testing
 
@@ -74,7 +74,7 @@ sh Tests/CommandLineTests/cli-validation.sh
 sudo installer -pkg build/RothwireServer-<version>.pkg -target /
 ```
 
-The API owner is determined during installation via `ROTHWIRE_OWNER` or the console user; the package contains no fixed build user.
+The state/OpenCode owner is determined during installation via `ROTHWIRE_OWNER` or the console user; the package contains no fixed build user. Daemon API access is separately restricted to the macOS `admin` group.
 
 `scripts/make-icon.sh` generates `Resources/RothwireServer.icns` from `app-icon.svg` (requires Homebrew `cairo`; the finished `.icns` is in the repo). The package is, like the app, only ad-hoc signed and intended for local use. Installer welcome and conclusion pages are available in English and German; `make-pkg.sh` generates the English fallback, `en.lproj`, and `de.lproj` resources.
 

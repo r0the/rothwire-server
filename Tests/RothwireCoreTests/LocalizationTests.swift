@@ -45,6 +45,11 @@ final class LocalizationTests: XCTestCase {
         )
         XCTAssertEqual(localizer.text("192.168.1.2:51820 (lokale IP)"), "192.168.1.2:51820 (local IP)")
         XCTAssertEqual(localizer.text("Zugriff verweigert: State fehlt"), "Access denied: State is missing")
+        XCTAssertEqual(localizer.text("Zugriff verweigert"), "Access denied")
+        XCTAssertEqual(
+            localizer.text("Zugriff verweigert: Administratorrechte in der admin-Gruppe erforderlich"),
+            "Access denied: administrator membership in the admin group is required"
+        )
         XCTAssertEqual(
             localizer.text("Zustand geladen (SSH an, VNC aus, WireGuard an)"),
             "State loaded (SSH on, VNC off, WireGuard on)"
