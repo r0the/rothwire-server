@@ -4,8 +4,8 @@
 #
 # Usage: scripts/make-pkg.sh [VERSION] [APP_PATH] [OUTPUT_PKG]
 # Umgebungsvariablen:
-#   ROTHWIRE_USER  user whose state file the daemon reads (default: current user)
-#   ROTHWIRE_USERS comma-separated users for the initial setup (default: ROTHWIRE_USER)
+#   ROTHWIRE_USER  API owner; required unless ROTHWIRE_USERS is set
+#   ROTHWIRE_USERS comma-separated users; first user is the fallback API owner
 #   ROTHWIRE_INTERVAL check interval of the daemon in seconds (default: 5)
 set -eu
 cd "$(dirname "$0")/.."
@@ -18,7 +18,15 @@ fail() {
 VERSION="${1:-$(tr -d '[:space:]' < VERSION)}"
 APP="${2:-build/Rothwire Server.app}"
 OUTPUT="${3:-build/RothwireServer-$VERSION.pkg}"
-ROTHWIRE_USER="${ROTHWIRE_USER:-$(id -un)}"
+# Never implicitly use the build user as the API owner. An explicit owner or
+# the first configured access user must identify the installation target.
+if [ -z "${ROTHWIRE_USER:-}" ]; then
+    if [ -n "${ROTHWIRE_USERS:-}" ]; then
+        ROTHWIRE_USER="${ROTHWIRE_USERS%%,*}"
+    else
+        fail "ROTHWIRE_USER must be set explicitly"
+    fi
+fi
 ROTHWIRE_USERS="${ROTHWIRE_USERS:-$ROTHWIRE_USER}"
 ROTHWIRE_INTERVAL="${ROTHWIRE_INTERVAL:-5}"
 DAEMON_LABEL="dev.r0the.rothwire.serverd"

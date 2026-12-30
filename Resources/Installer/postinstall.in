@@ -12,6 +12,11 @@ STATUS_DIR="/Library/Application Support/Rothwire Server"
 CLI="/Applications/Rothwire Server.app/Contents/MacOS/rothwire-server"
 LABEL="dev.r0the.rothwire.serverd"
 
+if ! id -u "$USER_NAME" >/dev/null 2>&1; then
+    printf 'rothwire postinstall: API owner does not exist: %s\n' "$USER_NAME" >&2
+    exit 1
+fi
+
 # --- Migrate a previous "Remote Access" installation (<= 0.1.6) ---
 OLD_PLIST=""
 for candidate in /Library/LaunchDaemons/*remote-accessd.plist; do

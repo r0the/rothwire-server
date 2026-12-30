@@ -9,6 +9,7 @@ expect_rejection() {
     fi
 }
 
+expect_rejection env -u ROTHWIRE_USER -u ROTHWIRE_USERS ./scripts/make-pkg.sh
 expect_rejection env ROTHWIRE_USER='$(id)' ./scripts/make-pkg.sh
 expect_rejection env ROTHWIRE_USERS='alice,$(id)' ./scripts/make-pkg.sh
 expect_rejection env ROTHWIRE_INTERVAL='5;id' ./scripts/make-pkg.sh

@@ -66,7 +66,7 @@ Voraussetzungen: Xcode (SwiftUI-Makros), macOS 14+ (Liquid Glass ab macOS 26, da
 swift build
 swift test
 ./scripts/make-bundle.sh                      # build/Rothwire Server.app (ad-hoc signiert)
-ROTHWIRE_USERS=alice,bob ./scripts/make-pkg.sh      # build/RothwireServer-<version>.pkg
+ROTHWIRE_USER=alice ROTHWIRE_USERS=alice,bob ./scripts/make-pkg.sh  # build/RothwireServer-<version>.pkg
 sudo installer -pkg build/RothwireServer-<version>.pkg -target /
 ```
 
