@@ -203,19 +203,10 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(paths.userHomeDirectory.path, "/Users/alice")
     }
 
-    func testOpenCodeServiceConfigParsingIgnoresPassword() throws {
-        let data = Data(#"{"port":49374,"hostname":"10.77.0.1","password":"secret-value"}"#.utf8)
-        let config = OpenCode.parseServiceConfig(data)
-        XCTAssertEqual(config, OpenCodeServiceConfig(host: "10.77.0.1", port: 49374))
-        XCTAssertEqual(config?.urlString, "http://10.77.0.1:49374")
-        // Missing hostname defaults to loopback; the password is not part of the model.
-        let loopback = OpenCode.parseServiceConfig(Data(#"{"port":49375,"password":"x"}"#.utf8))
-        XCTAssertEqual(loopback, OpenCodeServiceConfig(host: "127.0.0.1", port: 49375))
-        XCTAssertNil(OpenCode.parseServiceConfig(Data(#"{"port":0}"#.utf8)))
-        XCTAssertNil(OpenCode.parseServiceConfig(Data("not json".utf8)))
-
-        let configURL = OpenCode.serviceConfigURL(home: URL(fileURLWithPath: "/Users/alice", isDirectory: true))
-        XCTAssertEqual(configURL.path, "/Users/alice/.config/opencode/service.json")
+    func testOpenCodeDefaultsAndPaths() {
+        XCTAssertEqual(OpenCode.defaultPort, 49374)
+        XCTAssertEqual(OpenCode.defaultHost, "127.0.0.1")
+        XCTAssertEqual(OpenCode.defaultURLString, "http://127.0.0.1:49374")
         let plistURL = OpenCode.launchAgentURL(home: URL(fileURLWithPath: "/Users/alice", isDirectory: true))
         XCTAssertEqual(plistURL.path, "/Users/alice/Library/LaunchAgents/ai.opencode.service.plist")
     }

@@ -550,41 +550,20 @@ public struct CheckEvaluator: Sendable {
                             hint: "Im Terminal `opencode service start` ausführen."))
         }
 
-        // Service configuration (host and port only, the password is never read).
-        let configURL = OpenCode.serviceConfigURL(home: home)
-        var config: OpenCodeServiceConfig?
-        if let data = try? Data(contentsOf: configURL), let parsed = OpenCode.parseServiceConfig(data) {
-            config = parsed
-            out.append(make("opencode.config", "OpenCode", "Dienst-Konfiguration", feature: .opencode, state: .ok,
-                            desired: "Host und Port in \(configURL.path)", actual: "\(parsed.host):\(parsed.port)"))
-        } else {
-            let exists = FileManager.default.fileExists(atPath: configURL.path)
-            out.append(make("opencode.config", "OpenCode", "Dienst-Konfiguration", feature: .opencode, state: .error,
-                            desired: "Host und Port in \(configURL.path)",
-                            actual: exists ? "nicht lesbar oder ungültig" : "Datei fehlt",
-                            hint: "Im Terminal `opencode service start` ausführen."))
-        }
-
-        // Configured port listening.
-        if let config {
-            let listening = t.portListening(config.port)
-            if listening == true {
-                out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .ok,
-                                desired: "TCP \(config.port) lauscht (\(config.host))",
-                                actual: "TCP \(config.port) lauscht"))
-            } else if listening == nil {
-                out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .info,
-                                desired: "TCP \(config.port) lauscht (\(config.host))", actual: "nicht prüfbar",
-                                hint: "Wird vom Hintergrunddienst geprüft."))
-            } else {
-                out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .error,
-                                desired: "TCP \(config.port) lauscht (\(config.host))",
-                                actual: "TCP \(config.port) lauscht nicht",
-                                hint: "Im Terminal `opencode service restart` ausführen."))
-            }
-        } else {
+        // Default port (documented; OpenCode's config file is not read).
+        let port = OpenCode.defaultPort
+        let listening = t.portListening(port)
+        if listening == true {
+            out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .ok,
+                            desired: "TCP \(port) lauscht (Standardport)", actual: "TCP \(port) lauscht"))
+        } else if listening == nil {
             out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .info,
-                            desired: "konfigurierter Port lauscht", actual: "nicht prüfbar (Port unbekannt)"))
+                            desired: "TCP \(port) lauscht (Standardport)", actual: "nicht prüfbar",
+                            hint: "Wird vom Hintergrunddienst geprüft."))
+        } else {
+            out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .error,
+                            desired: "TCP \(port) lauscht (Standardport)", actual: "TCP \(port) lauscht nicht",
+                            hint: "Standardport des OpenCode-Dienstes laut Doku (macOS). Mit `opencode service status` prüfen; ein abweichend konfigurierter Port wird nicht geprüft."))
         }
 
         if !state.features.opencode {

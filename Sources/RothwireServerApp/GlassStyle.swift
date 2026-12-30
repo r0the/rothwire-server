@@ -59,19 +59,53 @@ extension View {
 
 /// Shared metrics so action buttons (sidebar action, dialog actions) have the same size.
 enum ActionButtonMetrics {
-    static let height: CGFloat = 30
-    static let dialogWidth: CGFloat = 190
+    static let height: CGFloat = 32
+    static let dialogWidth: CGFloat = 200
 }
 
 extension View {
-    /// Equal height and optional fixed width for action buttons; apply to the
-    /// button label before `.glassButton(...)`.
+    /// Single-line, optional fixed-width label for uniform action buttons.
     func actionButtonLabel(width: CGFloat? = nil) -> some View {
         self
             .lineLimit(1)
             .minimumScaleFactor(0.9)
-            .frame(minHeight: ActionButtonMetrics.height)
             .frame(width: width, alignment: .center)
+    }
+}
+
+/// Liquid Glass action button with a fixed height, so prominent and regular
+/// actions in a row always have exactly the same size.
+struct UniformGlassButtonStyle: ButtonStyle {
+    var prominent: Bool = false
+    var tint: Color? = nil
+
+    func makeBody(configuration: Configuration) -> some View {
+        let shape = Capsule(style: .continuous)
+        let useWhiteText = prominent || tint != nil
+        Group {
+            if #available(macOS 26.0, *) {
+                configuration.label
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(useWhiteText ? Color.white : Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: ActionButtonMetrics.height)
+                    .glassEffect(
+                        glassValue(tint: prominent ? (tint ?? .accentColor) : tint, interactive: true),
+                        in: shape
+                    )
+                    .opacity(configuration.isPressed ? 0.75 : 1)
+            } else {
+                configuration.label
+                    .font(.callout.weight(.medium))
+                    .foregroundStyle(useWhiteText ? Color.white : Color.primary)
+                    .padding(.horizontal, 16)
+                    .frame(minHeight: ActionButtonMetrics.height)
+                    .background(prominent || tint != nil ? (tint ?? Color.accentColor) : Color.primary.opacity(0.08), in: shape)
+                    .overlay(shape.strokeBorder(Color.white.opacity(0.18), lineWidth: 1))
+                    .opacity(configuration.isPressed ? 0.75 : 1)
+            }
+        }
+        .contentShape(shape)
     }
 }
 

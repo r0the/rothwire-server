@@ -29,7 +29,6 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
 
     // OpenCode background service of the state-owning user.
     writeFile(OpenCode.launchAgentURL(home: base), "<plist/>")
-    writeFile(OpenCode.serviceConfigURL(home: base), "{\"port\":49374,\"hostname\":\"10.77.0.1\",\"password\":\"test\"}")
     runner.stub("/usr/bin/dscl", result: CommandResult(exitCode: 1, stderr: "not found"))
     for (index, user) in state.users.enumerated() {
         let home = base.appendingPathComponent("home-\(user)", isDirectory: true)
@@ -105,7 +104,7 @@ final class CheckEvaluatorTests: XCTestCase {
         for expected in ["ssh.include", "ssh.service", "ssh.config", "ssh.effective", "ssh.user.alice", "ssh.user.bob",
                          "vnc.service", "vnc.listen", "vnc.users", "vnc.display",
                          "wg.tools", "wg.interface", "wg.config", "wg.port", "wg.endpoint",
-                         "opencode.launchagent", "opencode.service", "opencode.process", "opencode.config", "opencode.port",
+                         "opencode.launchagent", "opencode.service", "opencode.process", "opencode.port",
                          "macos.sleep", "macos.autorestart", "macos.womp", "macos.firewall", "macos.filevault", "macos.updates",
                          "system.conflict.services", "system.conflict.wireguard"] {
             XCTAssertTrue(ids.contains(expected), "Check fehlt: \(expected)")
@@ -133,9 +132,6 @@ final class CheckEvaluatorTests: XCTestCase {
         let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: system.runtime, isRoot: false)
         byID(results) { id in
             XCTAssertEqual(id["opencode.launchagent"]?.state, .ok)
-            XCTAssertEqual(id["opencode.config"]?.state, .ok)
-            XCTAssertEqual(id["opencode.config"]?.actual, "10.77.0.1:49374")
-            XCTAssertFalse(id["opencode.config"]?.actual.contains("test") ?? true)
             XCTAssertEqual(id["opencode.service"]?.state, .error)
             XCTAssertEqual(id["opencode.service"]?.actual, "nicht geladen")
             XCTAssertEqual(id["opencode.process"]?.state, .error)

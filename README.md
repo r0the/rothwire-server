@@ -20,7 +20,7 @@ Der Name ist bewusst „Server“: Die App ist der Server-Teil einer kleinen Pro
 2. `Rothwire Server` öffnen. Die Seitenleiste führt zu **SSH**, **VNC** und **WireGuard**. Jede Seite zeigt den Schalter des Features und alle zugehörigen Checks mit Sollwert, Istwert und Hinweis. „Jetzt prüfen & reparieren“ in der Seitenleiste stößt den Dienst sofort an.
 3. Unter **Clients** Geräte anlegen: Schlüsselpaar und nächste freie Adresse werden erzeugt, der Status pro Client (Handshake, Transfer) erscheint direkt in der Liste, Details und Aktionen in einem Dialog. Die Konfiguration (Standard-`.conf`, importierbar in der offiziellen WireGuard-App) enthält den privaten Schlüssel des Clients und erscheint im Client-Dialog als QR-Code; der Klartext wird nicht angezeigt. Über „Konfiguration sichern…“ lässt sie sich in eine Datei schreiben. Der Endpoint der Profile wird automatisch bestimmt: öffentliche IP, wenn sie von aussen erreichbar ist, sonst die lokale IP des Macs (siehe **Checks**). Ohne ermittelbare IP fällt das Profil auf die WireGuard-IP des Servers (`10.77.0.1`) zurück.
 4. Unter **Einstellungen** Benutzer (SSH- und VNC-Zugriff), optionalen manuellen Endpoint, UDP-Port und optionalen Client-DNS pflegen; dort stehen auch die System- und macOS-Checks. Ist kein Endpoint eingetragen, ermittelt der Dienst die öffentliche IP und prüft, ob der UDP-Port über den Router von aussen erreichbar ist. Eine DynDNS-Anbindung ist noch nicht eingebaut.
-5. **OpenCode** überwacht den OpenCode-Hintergrunddienst des Zustands-Benutzers (`opencode serve --service`, launchd-Label `ai.opencode.service`): LaunchAgent vorhanden, Dienst in launchd aktiv, Server-Prozess, `~/.config/opencode/service.json` (nur Host und Port, das Passwort wird nie gelesen) und der konfigurierte Port. Die Seite ist rein beobachtend und ändert den OpenCode-Dienst nicht.
+5. **OpenCode** überwacht den OpenCode-Hintergrunddienst des Zustands-Benutzers (`opencode serve --service`, launchd-Label `ai.opencode.service`): LaunchAgent vorhanden, Dienst in launchd aktiv, Server-Prozess und der dokumentierte Standardport 49374 (macOS; OpenCode-Doku). Die Konfigurationsdatei von OpenCode wird nicht gelesen. Die Seite ist rein beobachtend und ändert den OpenCode-Dienst nicht.
 
 Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehler; nur eingeschaltete Features werden geprüft und repariert.
 
@@ -29,7 +29,7 @@ Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehle
 - **SSH** – `Include` in `sshd_config`, Drop-in vorhanden/aktuell, effektive Konfiguration (`sshd -T`: nur Keys, kein Root, `AllowUsers`), Dienst aktiv, Port 22 lauscht, pro Benutzer Konto + `authorized_keys` mit korrekten Rechten.
 - **VNC** – Bildschirmfreigabe aktiv (launchd-Dienst ist socket-aktiviert, geprüft werden Override und Port 5900), Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung).
 - **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, öffentliche IP ermittelbar, Erreichbarkeit über die öffentliche IP (externer UDP-Probe-Dienst, per Paketmitschnitt auf dem gebundenen UDP-Port nachgewiesen; die Portfreigabe im Router bleibt manuell), Endpoint für Client-Profile (öffentliche IP, sonst lokale IP, manueller Endpoint hat Vorrang). Handshake-Alter und Transfer pro Client erscheinen auf der Seite **Clients**, nicht bei WireGuard.
-- **OpenCode** – LaunchAgent vorhanden, Dienst über launchd aktiv (`ai.opencode.service`), Server-Prozess (`opencode serve --service`), Dienst-Konfiguration mit Host und Port, konfigurierter Port lauscht.
+- **OpenCode** – LaunchAgent vorhanden, Dienst über launchd aktiv (`ai.opencode.service`), Server-Prozess (`opencode serve --service`), Standardport 49374 lauscht.
 - **macOS** – `sleep 0`, `autorestart 1`, `womp 1`, Firewall, FileVault (Warnung), automatische Updates.
 - **System** – fremde WireGuard-Dienste (launchd-Labels mit `wireguard`), fremde `wireguard-go`-Prozesse oder Sockets anderer Interfaces als Warnung.
 
@@ -50,7 +50,6 @@ Zugriff: SSH und VNC sind im LAN und über WireGuard erreichbar. Eine Beschränk
 | `/Library/PrivilegedHelperTools/rothwire-server/tools/` | `wireguard-go`, `wg` (gebündelt, keine Homebrew-Abhängigkeit). |
 | `/Library/LaunchDaemons/dev.r0the.rothwire.serverd.plist` | Dienstdefinition. |
 | `/var/log/rothwire-serverd.log` | Dienstprotokoll. |
-| `~/.config/opencode/service.json` | OpenCode-Dienstkonfiguration (nur lesend für Host/Port genutzt, Passwort wird ignoriert). |
 
 ## Sicherheitsmodell
 

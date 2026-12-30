@@ -175,20 +175,12 @@ final class AppModel: ObservableObject {
 
     // MARK: - OpenCode
 
-    var opencodeConfig: OpenCodeServiceConfig? {
-        OpenCode.loadServiceConfig(home: paths.userHomeDirectory)
-    }
-
     var opencodeServiceURL: String {
-        opencodeConfig?.urlString ?? "–"
+        OpenCode.defaultURLString
     }
 
     var opencodeLaunchAgentPath: String {
         OpenCode.launchAgentURL(home: paths.userHomeDirectory).path
-    }
-
-    var opencodeConfigPath: String {
-        OpenCode.serviceConfigURL(home: paths.userHomeDirectory).path
     }
 
     func featureState(_ feature: Feature) -> CheckState {

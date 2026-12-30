@@ -35,10 +35,10 @@ func stateText(_ state: CheckState) -> String {
 // MARK: - Navigation
 
 enum AppPage: String, CaseIterable, Identifiable {
+    case clients
+    case wireguard
     case ssh
     case vnc
-    case wireguard
-    case clients
     case opencode
     case settings
 
@@ -228,7 +228,7 @@ struct SidebarView: View {
                     .actionButtonLabel()
                     .frame(maxWidth: .infinity)
             }
-            .glassButton(prominent: true)
+            .buttonStyle(UniformGlassButtonStyle(prominent: true))
             .disabled(model.state == nil)
         }
     }
@@ -391,10 +391,9 @@ struct FeaturePageView: View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 10) {
                 Text("OpenCode-Dienst").font(.headline)
-                InfoRow(label: "URL", value: model.opencodeServiceURL, monospaced: true)
+                InfoRow(label: "Standard-URL", value: model.opencodeServiceURL, monospaced: true)
                 InfoRow(label: "LaunchAgent", value: model.opencodeLaunchAgentPath, monospaced: true)
-                InfoRow(label: "Konfiguration", value: model.opencodeConfigPath, monospaced: true)
-                Text("Rothwire überwacht den OpenCode-Hintergrunddienst (launchd-Label \(OpenCode.serviceLabel)) und ändert ihn nicht.")
+                Text("Rothwire überwacht den OpenCode-Hintergrunddienst (launchd-Label \(OpenCode.serviceLabel)) und ändert ihn nicht. Der Port ist der dokumentierte Standardport 49374 (macOS); die Konfigurationsdatei von OpenCode wird nicht gelesen.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -716,7 +715,7 @@ struct ClientDetailSheet: View {
     var body: some View {
         let conf = model.clientConf(for: peer)
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 16) {
+            HStack(alignment: .top, spacing: 18) {
                 if let image = QRCode.image(from: conf) {
                     Image(nsImage: image)
                         .interpolation(.none)
@@ -728,47 +727,48 @@ struct ClientDetailSheet: View {
                                 .fill(Color.white)
                         )
                 }
-                VStack(alignment: .leading, spacing: 6) {
-                    Text(peer.name).font(.title2.bold())
-                    Text("WireGuard-Client").font(.callout).foregroundStyle(.secondary)
-                    Text("Mit der offiziellen WireGuard-App per QR-Code importieren oder die .conf-Datei sichern.")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer(minLength: 0)
-            }
-            GlassPanel {
-                VStack(alignment: .leading, spacing: 8) {
-                    InfoRow(label: "Tunnel-Adresse", value: "\(peer.address)/32", monospaced: true)
-                    InfoRow(label: "Public Key", value: peer.publicKey, monospaced: true)
-                    InfoRow(label: "Erstellt", value: clientDateFormatter.string(from: peer.createdAt))
-                    InfoRow(label: "Endpoint", value: model.endpointDisplay)
-                }
-            }
-            GlassPanel {
-                VStack(alignment: .leading, spacing: 8) {
-                    Text("Status").font(.headline)
-                    if let check = model.peerCheck(for: peer) {
-                        HStack(alignment: .top, spacing: 8) {
-                            Image(systemName: checkSymbol(check.state))
-                                .foregroundStyle(checkColor(check.state))
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(check.actual).font(.callout)
-                                if let hint = check.hint, check.state != .ok {
-                                    Text(hint)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .fixedSize(horizontal: false, vertical: true)
+                VStack(alignment: .leading, spacing: 12) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(peer.name).font(.title2.bold())
+                        Text("Mit der offiziellen WireGuard-App per QR-Code importieren oder die .conf-Datei sichern.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    GlassPanel {
+                        VStack(alignment: .leading, spacing: 8) {
+                            InfoRow(label: "Tunnel-Adresse", value: "\(peer.address)/32", monospaced: true)
+                            InfoRow(label: "Public Key", value: peer.publicKey, monospaced: true)
+                            InfoRow(label: "Erstellt", value: clientDateFormatter.string(from: peer.createdAt))
+                            InfoRow(label: "Endpoint", value: model.endpointDisplay)
+                        }
+                    }
+                    GlassPanel {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text("Status").font(.headline)
+                            if let check = model.peerCheck(for: peer) {
+                                HStack(alignment: .top, spacing: 8) {
+                                    Image(systemName: checkSymbol(check.state))
+                                        .foregroundStyle(checkColor(check.state))
+                                    VStack(alignment: .leading, spacing: 2) {
+                                        Text(check.actual).font(.callout)
+                                        if let hint = check.hint, check.state != .ok {
+                                            Text(hint)
+                                                .font(.caption)
+                                                .foregroundStyle(.secondary)
+                                                .fixedSize(horizontal: false, vertical: true)
+                                        }
+                                    }
                                 }
+                            } else {
+                                Text("Kein Status verfügbar (Hintergrunddienst nicht erreichbar).")
+                                    .font(.callout)
+                                    .foregroundStyle(.secondary)
                             }
                         }
-                    } else {
-                        Text("Kein Status verfügbar (Hintergrunddienst nicht erreichbar).")
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
                     }
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let savedMessage {
                 Text(savedMessage).font(.caption).foregroundStyle(.secondary)
@@ -780,15 +780,14 @@ struct ClientDetailSheet: View {
                     Label("Konfiguration sichern…", systemImage: "square.and.arrow.down")
                         .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
-                .glassButton(prominent: true)
+                .buttonStyle(UniformGlassButtonStyle(prominent: true))
                 Button(role: .destructive) {
                     confirmDelete = true
                 } label: {
                     Label("Entfernen", systemImage: "trash")
                         .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
-                .glassButton()
-                .tint(.red)
+                .buttonStyle(UniformGlassButtonStyle(tint: .red))
                 Spacer(minLength: 0)
                 Button {
                     dismiss()
@@ -796,7 +795,7 @@ struct ClientDetailSheet: View {
                     Label("Schliessen", systemImage: "xmark")
                         .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
-                .glassButton()
+                .buttonStyle(UniformGlassButtonStyle())
             }
             Text("QR-Code und Konfiguration enthalten den privaten Schlüssel des Clients – nicht weitergeben. Der Klartext der Konfiguration wird nicht angezeigt; „Konfiguration sichern…“ schreibt die .conf-Datei.")
                 .font(.caption)
@@ -804,7 +803,7 @@ struct ClientDetailSheet: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(22)
-        .frame(width: 690)
+        .frame(width: 700)
         .confirmationDialog("Client „\(peer.name)“ entfernen?", isPresented: $confirmDelete) {
             Button("Entfernen", role: .destructive) {
                 model.removePeer(peer)
