@@ -137,7 +137,7 @@ final class AppModel: ObservableObject {
         if state == nil {
             state = DesiredState.initial(currentUser: NSUserName(), enableAll: true)
         } else {
-            state?.features = FeatureFlags(ssh: true, vnc: true, wireguard: true)
+            state?.features = FeatureFlags(ssh: true, vnc: true, wireguard: true, opencode: true)
         }
         if state?.users.isEmpty == true {
             state?.users = [NSUserName()]
@@ -159,7 +159,35 @@ final class AppModel: ObservableObject {
 
     func featureChecks(_ feature: Feature) -> [CheckResult] {
         guard let status, daemonReachable else { return [] }
-        return status.checks(for: feature)
+        let checks = status.checks(for: feature)
+        // Per-client checks are shown on the clients page, not on the WireGuard page.
+        if feature == .wireguard {
+            return checks.filter { !$0.id.hasPrefix("wg.peer.") }
+        }
+        return checks
+    }
+
+    func peerCheck(for peer: Peer) -> CheckResult? {
+        guard let status, daemonReachable else { return nil }
+        return status.check(id: "wg.peer.\(peer.id.uuidString)")
+    }
+
+    // MARK: - OpenCode
+
+    var opencodeConfig: OpenCodeServiceConfig? {
+        OpenCode.loadServiceConfig(home: paths.userHomeDirectory)
+    }
+
+    var opencodeServiceURL: String {
+        opencodeConfig?.urlString ?? "–"
+    }
+
+    var opencodeLaunchAgentPath: String {
+        OpenCode.launchAgentURL(home: paths.userHomeDirectory).path
+    }
+
+    var opencodeConfigPath: String {
+        OpenCode.serviceConfigURL(home: paths.userHomeDirectory).path
     }
 
     func featureState(_ feature: Feature) -> CheckState {

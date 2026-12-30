@@ -26,6 +26,10 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
     // Per-user home directories with SSH keys.
     let base = paths.stateDirectory.deletingLastPathComponent()
     let uid = String(getuid())
+
+    // OpenCode background service of the state-owning user.
+    writeFile(OpenCode.launchAgentURL(home: base), "<plist/>")
+    writeFile(OpenCode.serviceConfigURL(home: base), "{\"port\":49374,\"hostname\":\"10.77.0.1\",\"password\":\"test\"}")
     runner.stub("/usr/bin/dscl", result: CommandResult(exitCode: 1, stderr: "not found"))
     for (index, user) in state.users.enumerated() {
         let home = base.appendingPathComponent("home-\(user)", isDirectory: true)
@@ -49,12 +53,14 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
 
     let lsofHeader = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
     runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
-                      lsofHeader + "sshd 100 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\nlaunchd 1 root 6u IPv6 0x2 0t0 TCP *:5900 (LISTEN)\n")
+                      lsofHeader + "sshd 100 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\nlaunchd 1 root 6u IPv6 0x2 0t0 TCP *:5900 (LISTEN)\nopencode 300 " + NSUserName() + " 8u IPv4 0x4 0t0 TCP 10.77.0.1:49374 (LISTEN)\n")
     runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iUDP"],
                       lsofHeader + "wireguard-go 200 root 7u IPv4 0x3 0t0 UDP *:51820\n")
     runner.stub("/usr/bin/nc", result: CommandResult(exitCode: 1))
     runner.stub("/usr/bin/pgrep", result: CommandResult(exitCode: 1))
     runner.stub("/usr/bin/pgrep", ["-x", "screensharingd"], result: CommandResult(exitCode: 0, stdout: "123\n"))
+    runner.stubOutput("/bin/launchctl", ["print", "gui/\(uid)/\(OpenCode.serviceLabel)"], "state = running\n")
+    runner.stubOutput("/usr/bin/pgrep", ["-u", uid, "-f", OpenCode.processPattern], "4321\n")
     runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
                       "passwordauthentication no\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers \(state.users.joined(separator: " "))\n")
     runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 0\n womp 1\n autorestart 1\n displaysleep 10\n")
@@ -99,6 +105,7 @@ final class CheckEvaluatorTests: XCTestCase {
         for expected in ["ssh.include", "ssh.service", "ssh.config", "ssh.effective", "ssh.user.alice", "ssh.user.bob",
                          "vnc.service", "vnc.listen", "vnc.users", "vnc.display",
                          "wg.tools", "wg.interface", "wg.config", "wg.port", "wg.endpoint",
+                         "opencode.launchagent", "opencode.service", "opencode.process", "opencode.config", "opencode.port",
                          "macos.sleep", "macos.autorestart", "macos.womp", "macos.firewall", "macos.filevault", "macos.updates",
                          "system.conflict.services", "system.conflict.wireguard"] {
             XCTAssertTrue(ids.contains(expected), "Check fehlt: \(expected)")
@@ -108,6 +115,34 @@ final class CheckEvaluatorTests: XCTestCase {
         XCTAssertEqual(results.first { $0.id == "vnc.users" }?.state, .ok)
         XCTAssertEqual(results.first { $0.id == "macos.filevault" }?.state, .ok)
         XCTAssertEqual(results.first { $0.id.hasPrefix("wg.peer.") }?.state, .ok)
+        XCTAssertEqual(results.first { $0.id.hasPrefix("wg.peer.") }?.title, "Client iPhone")
+        XCTAssertEqual(results.first { $0.id == "opencode.service" }?.state, .ok)
+        XCTAssertEqual(results.first { $0.id == "opencode.port" }?.state, .ok)
+    }
+
+    func testOpenCodeMonitoringDetectsStoppedService() {
+        let system = makeHealthySystem()
+        let uid = String(getuid())
+        system.runner.stub("/bin/launchctl", ["print", "gui/\(uid)/\(OpenCode.serviceLabel)"],
+                           result: CommandResult(exitCode: 113, stderr: "Could not find service"))
+        system.runner.stub("/usr/bin/pgrep", ["-u", uid, "-f", OpenCode.processPattern],
+                           result: CommandResult(exitCode: 1))
+        system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                                 "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nsshd 100 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\n")
+        let evaluator = CheckEvaluator(paths: system.paths)
+        let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: system.runtime, isRoot: false)
+        byID(results) { id in
+            XCTAssertEqual(id["opencode.launchagent"]?.state, .ok)
+            XCTAssertEqual(id["opencode.config"]?.state, .ok)
+            XCTAssertEqual(id["opencode.config"]?.actual, "10.77.0.1:49374")
+            XCTAssertFalse(id["opencode.config"]?.actual.contains("test") ?? true)
+            XCTAssertEqual(id["opencode.service"]?.state, .error)
+            XCTAssertEqual(id["opencode.service"]?.actual, "nicht geladen")
+            XCTAssertEqual(id["opencode.process"]?.state, .error)
+            XCTAssertEqual(id["opencode.port"]?.state, .error)
+            XCTAssertTrue(id["opencode.port"]?.actual.contains("49374") ?? false)
+            XCTAssertEqual(id["opencode.port"]?.canFix, false)
+        }
     }
 
     func testDetectsDriftAndBrokenSettings() {

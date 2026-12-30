@@ -38,7 +38,8 @@ enum AppPage: String, CaseIterable, Identifiable {
     case ssh
     case vnc
     case wireguard
-    case peers
+    case clients
+    case opencode
     case settings
 
     var id: String { rawValue }
@@ -48,7 +49,8 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .ssh: return "SSH"
         case .vnc: return "VNC"
         case .wireguard: return "WireGuard"
-        case .peers: return "Peers"
+        case .clients: return "Clients"
+        case .opencode: return "OpenCode"
         case .settings: return "Einstellungen"
         }
     }
@@ -58,7 +60,8 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .ssh: return "terminal"
         case .vnc: return "display"
         case .wireguard: return "lock.shield"
-        case .peers: return "person.2"
+        case .clients: return "laptopcomputer.and.iphone"
+        case .opencode: return "chevron.left.forwardslash.chevron.right"
         case .settings: return "gearshape"
         }
     }
@@ -67,8 +70,9 @@ enum AppPage: String, CaseIterable, Identifiable {
         switch self {
         case .ssh: return "Remote Login im LAN und über WireGuard, nur mit Schlüssel."
         case .vnc: return "Bildschirmfreigabe im LAN und über WireGuard."
-        case .wireguard: return "Server-Tunnel und Peer-Profile."
-        case .peers: return "Geräte anlegen und Profile als QR-Code oder .conf exportieren."
+        case .wireguard: return "Server-Tunnel und Client-Profile."
+        case .clients: return "Clients anlegen, Status überwachen und Konfigurationen als .conf sichern."
+        case .opencode: return "Überwachung des OpenCode-Servers auf diesem Mac."
         case .settings: return "Benutzer, WireGuard-Einstellungen, Dateien und Systemchecks."
         }
     }
@@ -78,7 +82,8 @@ enum AppPage: String, CaseIterable, Identifiable {
         case .ssh: return .ssh
         case .vnc: return .vnc
         case .wireguard: return .wireguard
-        case .peers, .settings: return nil
+        case .opencode: return .opencode
+        case .clients, .settings: return nil
         }
     }
 }
@@ -122,8 +127,10 @@ struct ContentView: View {
                         FeaturePageView(page: .vnc, feature: .vnc)
                     case .wireguard:
                         FeaturePageView(page: .wireguard, feature: .wireguard)
-                    case .peers:
-                        PeersView()
+                    case .clients:
+                        ClientsView()
+                    case .opencode:
+                        FeaturePageView(page: .opencode, feature: .opencode)
                     case .settings:
                         SettingsView()
                     }
@@ -290,7 +297,7 @@ struct SetupView: View {
                         .font(.system(size: 40, weight: .semibold))
                         .foregroundStyle(.secondary)
                     Text("Remote-Zugang einrichten").font(.title2.bold())
-                    Text("Schaltet SSH, Bildschirmfreigabe (VNC) und den WireGuard-Tunnel ein. Die App legt die Schlüssel an, schreibt die Konfiguration und der Hintergrunddienst prüft und repariert laufend. Einzelne Features lassen sich danach jederzeit wieder abschalten.")
+                    Text("Schaltet SSH, Bildschirmfreigabe (VNC), den WireGuard-Tunnel und die OpenCode-Überwachung ein. Die App legt die Schlüssel an, schreibt die Konfiguration und der Hintergrunddienst prüft und repariert laufend. Einzelne Features lassen sich danach jederzeit wieder abschalten.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
@@ -335,6 +342,9 @@ struct FeaturePageView: View {
                 if feature == .wireguard, let state = model.state {
                     wireguardInfoCard(state: state)
                 }
+                if feature == .opencode {
+                    opencodeInfoCard
+                }
             }
             .padding(20)
         }
@@ -373,8 +383,24 @@ struct FeaturePageView: View {
 
     private var pageChecks: [CheckResult] {
         guard let status = model.status, model.daemonReachable else { return [] }
-        let checks = status.checks.filter { $0.feature == feature }
+        // Per-client checks are shown in the clients list and client dialog instead.
+        let checks = status.checks.filter { $0.feature == feature && !$0.id.hasPrefix("wg.peer.") }
         return enabled ? checks.filter { $0.state != .disabled } : checks
+    }
+
+    private var opencodeInfoCard: some View {
+        GlassPanel {
+            VStack(alignment: .leading, spacing: 10) {
+                Text("OpenCode-Dienst").font(.headline)
+                InfoRow(label: "URL", value: model.opencodeServiceURL, monospaced: true)
+                InfoRow(label: "LaunchAgent", value: model.opencodeLaunchAgentPath, monospaced: true)
+                InfoRow(label: "Konfiguration", value: model.opencodeConfigPath, monospaced: true)
+                Text("Rothwire überwacht den OpenCode-Hintergrunddienst (launchd-Label \(OpenCode.serviceLabel)) und ändert ihn nicht.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
     }
 
     @ViewBuilder
@@ -402,7 +428,7 @@ struct FeaturePageView: View {
                 Text("Tunnel").font(.headline)
                 InfoRow(label: "Tunnel-Netz", value: state.wireguard.address)
                 InfoRow(label: "UDP-Port", value: String(state.wireguard.listenPort))
-                InfoRow(label: "Endpoint für Peers", value: model.endpointDisplay)
+                InfoRow(label: "Endpoint für Clients", value: model.endpointDisplay)
                 InfoRow(label: "Öffentliche IP", value: model.status?.endpoint?.publicIP ?? "–")
                 InfoRow(label: "Server-Public-Key", value: model.serverPublicKey, monospaced: true)
             }
@@ -502,143 +528,112 @@ struct CheckRow: View {
     }
 }
 
-// MARK: - Peers
+// MARK: - Clients
 
-struct PeersView: View {
+struct ClientsView: View {
     @EnvironmentObject private var model: AppModel
     @State private var newName = ""
-    @State private var selectedID: UUID?
     @State private var addError: String?
+    @State private var selectedPeer: Peer?
 
     var body: some View {
         Group {
             if let state = model.state {
-                VStack(alignment: .leading, spacing: 16) {
-                    PageHeaderCard(symbol: AppPage.peers.symbol, title: AppPage.peers.title, subtitle: AppPage.peers.subtitle, tint: .accentColor)
-                    HStack(alignment: .top, spacing: 16) {
-                        peerListPanel(state: state)
-                            .frame(width: 260)
-                        Group {
-                            if let peer = state.peers.first(where: { $0.id == selectedID }) {
-                                PeerDetailView(peer: peer)
-                            } else {
-                                GlassPanel(padding: 24) {
-                                    VStack(spacing: 10) {
-                                        Image(systemName: "person.crop.circle.badge.plus")
-                                            .font(.system(size: 34))
-                                            .foregroundStyle(.secondary)
-                                        Text("Peer auswählen oder links einen neuen anlegen.")
-                                            .foregroundStyle(.secondary)
-                                    }
-                                    .frame(maxWidth: .infinity)
-                                }
-                            }
-                        }
-                        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: 16) {
+                        PageHeaderCard(symbol: AppPage.clients.symbol, title: AppPage.clients.title, subtitle: AppPage.clients.subtitle, tint: .accentColor)
+                        endpointNotice(state: state)
+                        clientList(state: state)
+                        addClientPanel
                     }
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .padding(20)
                 }
-                .padding(20)
+                .sheet(item: $selectedPeer) { peer in
+                    ClientDetailSheet(peer: peer)
+                        .environmentObject(model)
+                }
+                .onChange(of: model.state?.peers.count) { _, _ in
+                    if let selected = selectedPeer, !(model.state?.peers.contains { $0.id == selected.id } ?? false) {
+                        selectedPeer = nil
+                    }
+                }
             } else {
                 SetupView()
             }
         }
-        .onChange(of: model.state?.peers.count) { _, _ in
-            if let id = selectedID, !(model.state?.peers.contains { $0.id == id } ?? false) {
-                selectedID = nil
+    }
+
+    @ViewBuilder
+    private func endpointNotice(state: DesiredState) -> some View {
+        if state.wireguard.endpoint.isEmpty, let resolved = model.resolvedEndpoint {
+            switch resolved.source {
+            case .publicIP:
+                Label(
+                    "Client-Profile verwenden die öffentliche IP \(resolved.host):\(resolved.port).",
+                    systemImage: "globe"
+                )
+                .font(.callout)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, 4)
+            case .localIP:
+                Label(
+                    "Öffentliche IP nicht erreichbar – Client-Profile verwenden die lokale IP \(resolved.host):\(resolved.port). Im Router UDP \(resolved.port) auf diese Adresse weiterleiten und erneut prüfen.",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+            case .wireguardIP:
+                Label(
+                    "Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(resolved.host):\(resolved.port).",
+                    systemImage: "exclamationmark.triangle"
+                )
+                .font(.callout)
+                .foregroundStyle(.orange)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding(.horizontal, 4)
+            case .manual:
+                EmptyView()
             }
         }
     }
 
-    private func peerListPanel(state: DesiredState) -> some View {
-        GlassPanel(padding: 14) {
+    private func clientList(state: DesiredState) -> some View {
+        GlassPanel(padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Geräte").font(.headline)
+                    Text("Clients").font(.headline)
                     Spacer()
                     Text("\(state.peers.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                if state.wireguard.endpoint.isEmpty, let resolved = model.resolvedEndpoint {
-                    switch resolved.source {
-                    case .publicIP:
-                        Label(
-                            "Profile verwenden die öffentliche IP \(resolved.host):\(resolved.port).",
-                            systemImage: "globe"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                    case .localIP:
-                        Label(
-                            "Öffentliche IP nicht erreichbar – Profile verwenden die lokale IP \(resolved.host):\(resolved.port). Im Router UDP \(resolved.port) auf diese Adresse weiterleiten und erneut prüfen.",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                    case .wireguardIP:
-                        Label(
-                            "Weder öffentliche noch lokale IP ermittelbar – Profile verwenden die WireGuard-IP \(resolved.host):\(resolved.port).",
-                            systemImage: "exclamationmark.triangle"
-                        )
-                        .font(.caption)
-                        .foregroundStyle(.orange)
-                        .fixedSize(horizontal: false, vertical: true)
-                    case .manual:
-                        EmptyView()
-                    }
-                }
                 if state.peers.isEmpty {
-                    Text("Noch keine Peers angelegt.")
+                    Text("Noch keine Clients angelegt.")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 8)
                 } else {
-                    ScrollView {
-                        LazyVStack(spacing: 4) {
-                            ForEach(state.peers) { peer in
-                                Button {
-                                    selectedID = peer.id
-                                } label: {
-                                    HStack(spacing: 10) {
-                                        Image(systemName: "laptopcomputer")
-                                            .font(.system(size: 14))
-                                            .foregroundStyle(.secondary)
-                                            .frame(width: 20)
-                                        VStack(alignment: .leading, spacing: 1) {
-                                            Text(peer.name)
-                                                .font(.callout.weight(.medium))
-                                                .foregroundStyle(.primary)
-                                            Text("\(peer.address)/32")
-                                                .font(.caption.monospacedDigit())
-                                                .foregroundStyle(.secondary)
-                                        }
-                                        Spacer(minLength: 0)
-                                        if selectedID == peer.id {
-                                            Image(systemName: "chevron.right")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    .padding(.horizontal, 10)
-                                    .padding(.vertical, 7)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .background {
-                                        if selectedID == peer.id {
-                                            RoundedRectangle(cornerRadius: 10, style: .continuous)
-                                                .fill(Color.accentColor.opacity(0.22))
-                                        }
-                                    }
-                                    .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
-                                }
-                                .buttonStyle(.plain)
+                    VStack(spacing: 0) {
+                        ForEach(Array(state.peers.enumerated()), id: \.element.id) { index, peer in
+                            ClientRow(peer: peer, check: model.peerCheck(for: peer)) {
+                                selectedPeer = peer
+                            }
+                            if index < state.peers.count - 1 {
+                                Divider().opacity(0.25)
                             }
                         }
                     }
-                    .frame(maxHeight: 300)
                 }
+            }
+        }
+    }
+
+    private var addClientPanel: some View {
+        GlassPanel {
+            VStack(alignment: .leading, spacing: 8) {
+                Text("Neuer Client").font(.headline)
                 HStack(spacing: 8) {
                     TextField("Name (z. B. iPhone)", text: $newName)
                         .textFieldStyle(.roundedBorder)
@@ -664,110 +659,158 @@ struct PeersView: View {
     }
 }
 
-struct PeerDetailView: View {
-    @EnvironmentObject private var model: AppModel
+struct ClientRow: View {
     let peer: Peer
-    @State private var copied = false
+    let check: CheckResult?
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
+            HStack(spacing: 12) {
+                Image(systemName: "laptopcomputer")
+                    .font(.system(size: 15))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 22)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(peer.name)
+                        .font(.callout.weight(.medium))
+                        .foregroundStyle(.primary)
+                    Text("\(peer.address)/32")
+                        .font(.caption.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                Spacer(minLength: 12)
+                if let check {
+                    HStack(spacing: 6) {
+                        Image(systemName: checkSymbol(check.state))
+                            .font(.system(size: 12, weight: .semibold))
+                            .foregroundStyle(checkColor(check.state))
+                        Text(check.actual)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.trailing)
+                            .lineLimit(2)
+                    }
+                }
+                Image(systemName: "chevron.right")
+                    .font(.caption)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 9)
+            .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .help("Details anzeigen")
+    }
+}
+
+/// Client details. The configuration contains the client's private key and is
+/// never displayed in the UI – it can only be written to a file.
+struct ClientDetailSheet: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.dismiss) private var dismiss
+    let peer: Peer
     @State private var savedMessage: String?
     @State private var confirmDelete = false
 
     var body: some View {
-        let conf = model.clientConf(for: peer)
-        ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                GlassPanel {
-                    VStack(alignment: .leading, spacing: 12) {
-                        HStack(alignment: .top, spacing: 16) {
-                            if let image = QRCode.image(from: conf) {
-                                Image(nsImage: image)
-                                    .interpolation(.none)
-                                    .resizable()
-                                    .frame(width: 170, height: 170)
-                                    .padding(8)
-                                    .background(
-                                        RoundedRectangle(cornerRadius: 14, style: .continuous)
-                                            .fill(Color.white)
-                                    )
-                            }
-                            VStack(alignment: .leading, spacing: 7) {
-                                Text(peer.name).font(.title2.bold())
-                                Text("Tunnel-Adresse: \(peer.address)/32")
-                                    .font(.callout)
-                                    .foregroundStyle(.secondary)
-                                Text("Public Key: \(peer.publicKey)")
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(.secondary)
-                                    .textSelection(.enabled)
-                                Text("Mit der offiziellen WireGuard-App per QR-Code importieren oder die .conf-Datei sichern.")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                            }
-                        }
-                        HStack(spacing: 8) {
-                            Button {
-                                copy(conf)
-                            } label: {
-                                Label(copied ? "Kopiert" : "Kopieren", systemImage: copied ? "checkmark" : "doc.on.doc")
-                            }
-                            .glassButton()
-                            Button {
-                                save(conf)
-                            } label: {
-                                Label("Sichern…", systemImage: "square.and.arrow.down")
-                            }
-                            .glassButton()
-                            Button(role: .destructive) {
-                                confirmDelete = true
-                            } label: {
-                                Label("Entfernen", systemImage: "trash")
-                            }
-                            .glassButton()
-                            .tint(.red)
-                        }
-                        if let savedMessage {
-                            Text(savedMessage).font(.caption).foregroundStyle(.secondary)
-                        }
-                    }
+        VStack(alignment: .leading, spacing: 16) {
+            HStack(alignment: .top, spacing: 12) {
+                Image(systemName: "laptopcomputer")
+                    .font(.system(size: 20, weight: .semibold))
+                    .foregroundStyle(Color.accentColor)
+                    .frame(width: 40, height: 40)
+                    .background(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .fill(Color.accentColor.opacity(0.16))
+                    )
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(peer.name).font(.title2.bold())
+                    Text("WireGuard-Client").font(.callout).foregroundStyle(.secondary)
                 }
-                GlassPanel {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Text("Konfiguration").font(.headline)
-                        Text(conf)
-                            .font(.system(.caption, design: .monospaced))
-                            .textSelection(.enabled)
-                            .padding(12)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .background(
-                                RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                    .fill(Color.primary.opacity(0.06))
-                            )
+                Spacer(minLength: 0)
+            }
+            GlassPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    InfoRow(label: "Tunnel-Adresse", value: "\(peer.address)/32", monospaced: true)
+                    InfoRow(label: "Public Key", value: peer.publicKey, monospaced: true)
+                    InfoRow(label: "Erstellt", value: clientDateFormatter.string(from: peer.createdAt))
+                    InfoRow(label: "Endpoint", value: model.endpointDisplay)
+                }
+            }
+            GlassPanel {
+                VStack(alignment: .leading, spacing: 8) {
+                    Text("Status").font(.headline)
+                    if let check = model.peerCheck(for: peer) {
+                        HStack(alignment: .top, spacing: 8) {
+                            Image(systemName: checkSymbol(check.state))
+                                .foregroundStyle(checkColor(check.state))
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(check.actual).font(.callout)
+                                if let hint = check.hint, check.state != .ok {
+                                    Text(hint)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                            }
+                        }
+                    } else {
+                        Text("Kein Status verfügbar (Hintergrunddienst nicht erreichbar).")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
                     }
                 }
             }
+            if let savedMessage {
+                Text(savedMessage).font(.caption).foregroundStyle(.secondary)
+            }
+            HStack(spacing: 8) {
+                Button {
+                    saveConfiguration()
+                } label: {
+                    Label("Konfiguration sichern…", systemImage: "square.and.arrow.down")
+                }
+                .glassButton(prominent: true)
+                Button(role: .destructive) {
+                    confirmDelete = true
+                } label: {
+                    Label("Entfernen", systemImage: "trash")
+                }
+                .glassButton()
+                .tint(.red)
+                Spacer()
+                Button("Schliessen") { dismiss() }
+                    .glassButton()
+            }
+            Text("Die Konfiguration enthält den privaten Schlüssel des Clients und wird nur in eine Datei geschrieben, nie in der App angezeigt.")
+                .font(.caption)
+                .foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
         }
-        .confirmationDialog("Peer „\(peer.name)“ entfernen?", isPresented: $confirmDelete) {
-            Button("Entfernen", role: .destructive) { model.removePeer(peer) }
+        .padding(22)
+        .frame(width: 580)
+        .confirmationDialog("Client „\(peer.name)“ entfernen?", isPresented: $confirmDelete) {
+            Button("Entfernen", role: .destructive) {
+                model.removePeer(peer)
+                dismiss()
+            }
             Button("Abbrechen", role: .cancel) {}
         } message: {
             Text("Der Zugang für dieses Gerät wird ungültig.")
         }
     }
 
-    private func copy(_ text: String) {
-        NSPasteboard.general.clearContents()
-        NSPasteboard.general.setString(text, forType: .string)
-        copied = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { copied = false }
-    }
-
-    private func save(_ text: String) {
+    private func saveConfiguration() {
+        let conf = model.clientConf(for: peer)
         let panel = NSSavePanel()
         panel.title = "WireGuard-Konfiguration sichern"
         panel.nameFieldStringValue = "\(peer.slug).conf"
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try text.write(to: url, atomically: true, encoding: .utf8)
+                try conf.write(to: url, atomically: true, encoding: .utf8)
+                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
                 savedMessage = "Gesichert: \(url.path)"
             } catch {
                 savedMessage = "Fehler: \(error.localizedDescription)"
@@ -775,6 +818,13 @@ struct PeerDetailView: View {
         }
     }
 }
+
+private let clientDateFormatter: DateFormatter = {
+    let formatter = DateFormatter()
+    formatter.dateStyle = .medium
+    formatter.timeStyle = .short
+    return formatter
+}()
 
 // MARK: - Settings
 
@@ -827,7 +877,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Peer-Profile die öffentliche IP, sonst die lokale IP. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
+                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

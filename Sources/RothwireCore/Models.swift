@@ -1,18 +1,20 @@
 import Foundation
 
 /// Version of the whole project. Keep in sync with the VERSION file.
-public let rothwireVersion = "0.4.0"
+public let rothwireVersion = "0.5.0"
 
 public enum Feature: String, Codable, CaseIterable, Sendable {
     case ssh
     case vnc
     case wireguard
+    case opencode
 
     public var title: String {
         switch self {
         case .ssh: return "SSH"
         case .vnc: return "VNC"
         case .wireguard: return "WireGuard"
+        case .opencode: return "OpenCode"
         }
     }
 }
@@ -21,11 +23,14 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
     public var ssh: Bool
     public var vnc: Bool
     public var wireguard: Bool
+    /// Monitoring of the OpenCode background service on this Mac (observational only).
+    public var opencode: Bool
 
-    public init(ssh: Bool = false, vnc: Bool = false, wireguard: Bool = false) {
+    public init(ssh: Bool = false, vnc: Bool = false, wireguard: Bool = false, opencode: Bool = false) {
         self.ssh = ssh
         self.vnc = vnc
         self.wireguard = wireguard
+        self.opencode = opencode
     }
 
     public init(from decoder: Decoder) throws {
@@ -33,9 +38,10 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
         ssh = try c.decodeIfPresent(Bool.self, forKey: .ssh) ?? false
         vnc = try c.decodeIfPresent(Bool.self, forKey: .vnc) ?? false
         wireguard = try c.decodeIfPresent(Bool.self, forKey: .wireguard) ?? false
+        opencode = try c.decodeIfPresent(Bool.self, forKey: .opencode) ?? false
     }
 
-    public var anyEnabled: Bool { ssh || vnc || wireguard }
+    public var anyEnabled: Bool { ssh || vnc || wireguard || opencode }
 
     public subscript(feature: Feature) -> Bool {
         get {
@@ -43,6 +49,7 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
             case .ssh: return ssh
             case .vnc: return vnc
             case .wireguard: return wireguard
+            case .opencode: return opencode
             }
         }
         set {
@@ -50,6 +57,7 @@ public struct FeatureFlags: Codable, Equatable, Sendable {
             case .ssh: ssh = newValue
             case .vnc: vnc = newValue
             case .wireguard: wireguard = newValue
+            case .opencode: opencode = newValue
             }
         }
     }
@@ -177,7 +185,7 @@ public struct DesiredState: Codable, Equatable, Sendable {
         endpoint: String = ""
     ) -> DesiredState {
         DesiredState(
-            features: FeatureFlags(ssh: enableAll, vnc: enableAll, wireguard: enableAll),
+            features: FeatureFlags(ssh: enableAll, vnc: enableAll, wireguard: enableAll, opencode: enableAll),
             users: sanitizedUsers(users ?? [currentUser]),
             wireguard: WireGuardSettings(
                 privateKey: WireGuardKey.generatePrivateKey(),

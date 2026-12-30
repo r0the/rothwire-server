@@ -23,11 +23,11 @@ func printHelp() {
       rothwire-server check [--direct] [--json]  Checks anzeigen (--direct: direkt auf diesem Mac, ohne Dienst)
       rothwire-server init [--users a,b] [--enable] [--endpoint host] [--force]
                                                Zustandsdatei anlegen (normalerweise macht das die App)
-      rothwire-server peer list                  WireGuard-Peers auflisten
+      rothwire-server peer list                  WireGuard-Clients auflisten
       rothwire-server peer add <name> [--no-psk]
-                                               Peer anlegen und Client-Konfiguration ausgeben
+                                               Client anlegen und Client-Konfiguration ausgeben
       rothwire-server peer conf <name>           Client-Konfiguration ausgeben (Standard-.conf)
-      rothwire-server peer remove <name>         Peer entfernen
+      rothwire-server peer remove <name>         Client entfernen
       rothwire-server version                    Version anzeigen
 
     Zustandsdatei: \(paths.stateFileURL.path)
@@ -226,7 +226,7 @@ case "peer":
     case "list":
         let state = loadStateOrFail()
         if state.peers.isEmpty {
-            print("Keine Peers angelegt.")
+            print("Keine Clients angelegt.")
         } else {
             for peer in state.peers {
                 print("\(peer.name)\t\(peer.address)\t\(peer.publicKey)")
@@ -239,7 +239,7 @@ case "peer":
         do {
             let peer = try state.addPeer(name: name, presharedKey: !noPSK)
             saveState(state)
-            writeErr("Peer „\(peer.name)“ angelegt: \(peer.address)/32")
+            writeErr("Client „\(peer.name)“ angelegt: \(peer.address)/32")
             let resolved = resolvedEndpoint(state)
             if state.wireguard.endpoint.isEmpty {
                 switch resolved.source {
@@ -255,21 +255,21 @@ case "peer":
             }
             print(WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolved), terminator: "")
         } catch {
-            fail("Peer konnte nicht angelegt werden: \(error.localizedDescription)")
+            fail("Client konnte nicht angelegt werden: \(error.localizedDescription)")
         }
     case "conf":
         guard let name = arguments.first else { fail("Name fehlt: peer conf <name>") }
         let state = loadStateOrFail()
-        guard let peer = state.peer(named: name) else { fail("Peer „\(name)“ nicht gefunden.") }
+        guard let peer = state.peer(named: name) else { fail("Client „\(name)“ nicht gefunden.") }
         let resolved = resolvedEndpoint(state)
         print(WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolved), terminator: "")
     case "remove":
         guard let name = arguments.first else { fail("Name fehlt: peer remove <name>") }
         var state = loadStateOrFail()
-        guard let peer = state.peer(named: name) else { fail("Peer „\(name)“ nicht gefunden.") }
+        guard let peer = state.peer(named: name) else { fail("Client „\(name)“ nicht gefunden.") }
         state.removePeer(id: peer.id)
         saveState(state)
-        print("Peer „\(peer.name)“ entfernt.")
+        print("Client „\(peer.name)“ entfernt.")
     default:
         fail("Unbekannter peer-Unterbefehl: \(sub)")
     }

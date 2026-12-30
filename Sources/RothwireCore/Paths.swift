@@ -44,6 +44,15 @@ public struct RothwirePaths: Sendable {
     public var wireguardConfigURL: URL { wireguardDirectory.appendingPathComponent("wg0.conf") }
     public var sshDropInURL: URL { sshConfigDirectory.appendingPathComponent("300-rothwire-server.conf") }
     public var nameFileURL: URL { runDirectory.appendingPathComponent("rothwire-server.name") }
+
+    /// Home directory of the user owning the state (`~/Library/Application Support/Rothwire Server`).
+    public var userHomeDirectory: URL {
+        let components = stateDirectory.standardizedFileURL.pathComponents
+        if components.count > 3, Array(components.suffix(3)) == ["Library", "Application Support", "Rothwire Server"] {
+            return URL(fileURLWithPath: NSString.path(withComponents: Array(components.dropLast(3))))
+        }
+        return stateDirectory.deletingLastPathComponent()
+    }
 }
 
 public struct ToolPaths: Sendable {

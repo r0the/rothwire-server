@@ -25,6 +25,7 @@ public struct CheckEvaluator: Sendable {
         results += sshChecks(state: state, t: toolkit, isRoot: isRoot)
         results += vncChecks(state: state, t: toolkit, isRoot: isRoot)
         results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, endpoint: endpoint, isRoot: isRoot, now: now)
+        results += opencodeChecks(state: state, t: toolkit)
         results += macChecks(state: state, t: toolkit)
         results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
         return results
@@ -419,7 +420,7 @@ public struct CheckEvaluator: Sendable {
                 let localTarget = endpoint?.localIP ?? "die lokale IP"
                 var hint = "Portfreigabe UDP \(port) im Router auf \(localTarget) einrichten (manuell)."
                 if let localIP = endpoint?.localIP {
-                    hint += " Bis dahin verwenden Peer-Profile die lokale IP \(localIP)."
+                    hint += " Bis dahin verwenden Client-Profile die lokale IP \(localIP)."
                 } else {
                     hint += " Ohne Freigabe ist der Endpoint von aussen nicht erreichbar."
                 }
@@ -452,22 +453,22 @@ public struct CheckEvaluator: Sendable {
         let endpointDesired = "öffentliche IP, sonst lokale IP (oder manuell)"
         switch resolved.source {
         case .manual, .publicIP:
-            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .ok,
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Client-Profile", feature: .wireguard, state: .ok,
                             desired: endpointDesired, actual: endpointDisplay))
         case .localIP:
-            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .info,
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Client-Profile", feature: .wireguard, state: .info,
                             desired: endpointDesired, actual: endpointDisplay,
-                            hint: "Öffentliche IP nicht erreichbar – Peer-Profile verwenden die lokale IP."))
+                            hint: "Öffentliche IP nicht erreichbar – Client-Profile verwenden die lokale IP."))
         case .wireguardIP:
-            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .warning,
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Client-Profile", feature: .wireguard, state: .warning,
                             desired: endpointDesired,
                             actual: "nicht ermittelbar (Fallback: \(resolved.host))",
-                            hint: "Weder öffentliche noch lokale IP ermittelbar – Peer-Profile verwenden die WireGuard-IP \(resolved.host)."))
+                            hint: "Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(resolved.host)."))
         }
 
         // Per-peer runtime.
         for peer in state.peers {
-            let title = "Peer \(peer.name)"
+            let title = "Client \(peer.name)"
             let id = "wg.peer.\(peer.id.uuidString)"
             guard let runtime else {
                 out.append(make(id, "WireGuard", title, feature: .wireguard, state: .info,
@@ -477,7 +478,7 @@ public struct CheckEvaluator: Sendable {
             guard let live = runtime.peers.first(where: { $0.publicKey == peer.publicKey }) else {
                 out.append(make(id, "WireGuard", title, feature: .wireguard, state: .warning,
                                 desired: "Handshake aktuell", actual: "nicht in der laufenden Konfiguration",
-                                hint: "Konfiguration anwenden (Peer neu speichern oder Dienst neu starten)."))
+                                hint: "Konfiguration anwenden (Client neu speichern oder Dienst neu starten)."))
                 continue
             }
             let traffic = "↓ \(formatBytes(live.rxBytes)) ↑ \(formatBytes(live.txBytes))"
@@ -499,6 +500,95 @@ public struct CheckEvaluator: Sendable {
 
         if !state.features.wireguard {
             return out.map { disabledCopy($0, feature: .wireguard) }
+        }
+        return out
+    }
+
+    // MARK: - OpenCode
+
+    /// Observes the OpenCode background service (`opencode serve --service`) of the
+    /// state-owning user. Monitoring only – OpenCode installs and manages the service itself.
+    private func opencodeChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+        var out: [CheckResult] = []
+        let home = paths.userHomeDirectory
+        let label = OpenCode.serviceLabel
+        let uid = t.fileOwnerID(atPath: paths.stateFileURL.path) ?? Int(getuid())
+
+        // LaunchAgent definition.
+        let plistURL = OpenCode.launchAgentURL(home: home)
+        if FileManager.default.fileExists(atPath: plistURL.path) {
+            out.append(make("opencode.launchagent", "OpenCode", "LaunchAgent", feature: .opencode, state: .ok,
+                            desired: "\(label).plist vorhanden", actual: plistURL.path))
+        } else {
+            out.append(make("opencode.launchagent", "OpenCode", "LaunchAgent", feature: .opencode, state: .error,
+                            desired: "\(label).plist vorhanden", actual: "Datei fehlt",
+                            hint: "Als Benutzer (UID \(uid)) `opencode service start` ausführen; OpenCode legt den LaunchAgent an."))
+        }
+
+        // launchd state of the user agent.
+        let service = t.launchdUserService(uid: uid, label: label)
+        if service.running {
+            out.append(make("opencode.service", "OpenCode", "Dienst", feature: .opencode, state: .ok,
+                            desired: "\(label) läuft (launchd)", actual: "läuft (launchd)"))
+        } else if service.loaded {
+            out.append(make("opencode.service", "OpenCode", "Dienst", feature: .opencode, state: .error,
+                            desired: "\(label) läuft (launchd)", actual: "geladen, aber nicht aktiv",
+                            hint: "Im Terminal `opencode service restart` ausführen."))
+        } else {
+            out.append(make("opencode.service", "OpenCode", "Dienst", feature: .opencode, state: .error,
+                            desired: "\(label) läuft (launchd)", actual: "nicht geladen",
+                            hint: "Im Terminal `opencode service start` ausführen."))
+        }
+
+        // Server process.
+        if let pid = t.opencodeProcessID(uid: uid) {
+            out.append(make("opencode.process", "OpenCode", "Server-Prozess", feature: .opencode, state: .ok,
+                            desired: "\(OpenCode.processPattern) läuft", actual: "läuft (PID \(pid))"))
+        } else {
+            out.append(make("opencode.process", "OpenCode", "Server-Prozess", feature: .opencode, state: .error,
+                            desired: "\(OpenCode.processPattern) läuft", actual: "kein Prozess gefunden",
+                            hint: "Im Terminal `opencode service start` ausführen."))
+        }
+
+        // Service configuration (host and port only, the password is never read).
+        let configURL = OpenCode.serviceConfigURL(home: home)
+        var config: OpenCodeServiceConfig?
+        if let data = try? Data(contentsOf: configURL), let parsed = OpenCode.parseServiceConfig(data) {
+            config = parsed
+            out.append(make("opencode.config", "OpenCode", "Dienst-Konfiguration", feature: .opencode, state: .ok,
+                            desired: "Host und Port in \(configURL.path)", actual: "\(parsed.host):\(parsed.port)"))
+        } else {
+            let exists = FileManager.default.fileExists(atPath: configURL.path)
+            out.append(make("opencode.config", "OpenCode", "Dienst-Konfiguration", feature: .opencode, state: .error,
+                            desired: "Host und Port in \(configURL.path)",
+                            actual: exists ? "nicht lesbar oder ungültig" : "Datei fehlt",
+                            hint: "Im Terminal `opencode service start` ausführen."))
+        }
+
+        // Configured port listening.
+        if let config {
+            let listening = t.portListening(config.port)
+            if listening == true {
+                out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .ok,
+                                desired: "TCP \(config.port) lauscht (\(config.host))",
+                                actual: "TCP \(config.port) lauscht"))
+            } else if listening == nil {
+                out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .info,
+                                desired: "TCP \(config.port) lauscht (\(config.host))", actual: "nicht prüfbar",
+                                hint: "Wird vom Hintergrunddienst geprüft."))
+            } else {
+                out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .error,
+                                desired: "TCP \(config.port) lauscht (\(config.host))",
+                                actual: "TCP \(config.port) lauscht nicht",
+                                hint: "Im Terminal `opencode service restart` ausführen."))
+            }
+        } else {
+            out.append(make("opencode.port", "OpenCode", "Port", feature: .opencode, state: .info,
+                            desired: "konfigurierter Port lauscht", actual: "nicht prüfbar (Port unbekannt)"))
+        }
+
+        if !state.features.opencode {
+            return out.map { disabledCopy($0, feature: .opencode) }
         }
         return out
     }

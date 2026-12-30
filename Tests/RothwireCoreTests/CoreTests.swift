@@ -200,6 +200,37 @@ final class CoreTests: XCTestCase {
         let paths = RothwirePaths.default(home: home)
         XCTAssertEqual(paths.stateFileURL.path, "/Users/alice/Library/Application Support/Rothwire Server/state.json")
         XCTAssertEqual(paths.statusFileURL.path, "/Library/Application Support/Rothwire Server/status.json")
+        XCTAssertEqual(paths.userHomeDirectory.path, "/Users/alice")
+    }
+
+    func testOpenCodeServiceConfigParsingIgnoresPassword() throws {
+        let data = Data(#"{"port":49374,"hostname":"10.77.0.1","password":"secret-value"}"#.utf8)
+        let config = OpenCode.parseServiceConfig(data)
+        XCTAssertEqual(config, OpenCodeServiceConfig(host: "10.77.0.1", port: 49374))
+        XCTAssertEqual(config?.urlString, "http://10.77.0.1:49374")
+        // Missing hostname defaults to loopback; the password is not part of the model.
+        let loopback = OpenCode.parseServiceConfig(Data(#"{"port":49375,"password":"x"}"#.utf8))
+        XCTAssertEqual(loopback, OpenCodeServiceConfig(host: "127.0.0.1", port: 49375))
+        XCTAssertNil(OpenCode.parseServiceConfig(Data(#"{"port":0}"#.utf8)))
+        XCTAssertNil(OpenCode.parseServiceConfig(Data("not json".utf8)))
+
+        let configURL = OpenCode.serviceConfigURL(home: URL(fileURLWithPath: "/Users/alice", isDirectory: true))
+        XCTAssertEqual(configURL.path, "/Users/alice/.config/opencode/service.json")
+        let plistURL = OpenCode.launchAgentURL(home: URL(fileURLWithPath: "/Users/alice", isDirectory: true))
+        XCTAssertEqual(plistURL.path, "/Users/alice/Library/LaunchAgents/ai.opencode.service.plist")
+    }
+
+    func testFeatureFlagsDecodeWithoutOpenCodeKey() throws {
+        let json = #"{"ssh":true,"vnc":false,"wireguard":true}"#
+        let flags = try JSONDecoder().decode(FeatureFlags.self, from: Data(json.utf8))
+        XCTAssertTrue(flags.ssh)
+        XCTAssertTrue(flags.wireguard)
+        XCTAssertFalse(flags.opencode)
+        XCTAssertTrue(flags.anyEnabled)
+        var mutable = FeatureFlags()
+        mutable[.opencode] = true
+        XCTAssertTrue(mutable.opencode)
+        XCTAssertTrue(mutable.anyEnabled)
     }
 
     func testStateStoreWritesPrivateFile() throws {

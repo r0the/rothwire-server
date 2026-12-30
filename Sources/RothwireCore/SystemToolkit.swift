@@ -291,6 +291,28 @@ public struct SystemToolkit: Sendable {
             .sorted()
     }
 
+    /// Owner uid of a file (used to find the user's launchd domain).
+    public func fileOwnerID(atPath path: String) -> Int? {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: path),
+              let owner = attrs[.ownerAccountID] as? NSNumber else { return nil }
+        return owner.intValue
+    }
+
+    /// State of a per-user launchd agent (`launchctl print gui/<uid>/<label>`).
+    public func launchdUserService(uid: Int, label: String) -> (loaded: Bool, running: Bool) {
+        let result = runner.run("/bin/launchctl", ["print", "gui/\(uid)/\(label)"], timeout: 5)
+        guard result.ok else { return (false, false) }
+        return (true, result.stdout.contains("state = running"))
+    }
+
+    /// PID of the OpenCode background server running as `uid`, if any.
+    public func opencodeProcessID(uid: Int) -> Int? {
+        let result = runner.run("/usr/bin/pgrep", ["-u", String(uid), "-f", OpenCode.processPattern], timeout: 3)
+        guard result.ok else { return nil }
+        let first = result.stdout.split(separator: "\n").first.map { $0.trimmingCharacters(in: .whitespaces) } ?? ""
+        return Int(first)
+    }
+
     public func interfaceHasAddress(_ interface: String, ip: String) -> Bool? {
         let r = runner.run("/sbin/ifconfig", [interface], timeout: 3)
         guard r.ok else { return false }

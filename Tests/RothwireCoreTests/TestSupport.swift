@@ -83,7 +83,7 @@ func writeFile(_ url: URL, _ content: String, mode: Int = 0o644) {
     try? FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: url.path)
 }
 
-func makeTestState(features: FeatureFlags = FeatureFlags(ssh: true, vnc: true, wireguard: true), users: [String] = ["alice", "bob"]) -> DesiredState {
+func makeTestState(features: FeatureFlags = FeatureFlags(ssh: true, vnc: true, wireguard: true, opencode: true), users: [String] = ["alice", "bob"]) -> DesiredState {
     var state = DesiredState(
         features: features,
         users: users,
