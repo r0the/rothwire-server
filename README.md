@@ -31,7 +31,7 @@ Schalter wirken sofort. Bei SSH und VNC werden auch im ausgeschalteten Zustand D
 - **VNC** – Bildschirmfreigabe aktiv (launchd-Dienst ist socket-aktiviert, geprüft werden Override und Port 5900), Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung). Bei „aus“: Bildschirmfreigabe deaktiviert und Port 5900 geschlossen.
 - **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, öffentliche IP ermittelbar, Erreichbarkeit über die öffentliche IP (externer UDP-Probe-Dienst, per Paketmitschnitt auf dem gebundenen UDP-Port nachgewiesen; die Portfreigabe im Router bleibt manuell), Endpoint für Client-Profile (DynDNS-Hostname, sonst manueller Endpoint, sonst öffentliche IP, sonst lokale IP), fremde WireGuard-Dienste und -Interfaces. Handshake-Alter und Transfer pro Client erscheinen auf der Seite **Clients**, nicht bei WireGuard.
 - **DynDNS** – Konfiguration (Update-URL und Hostname gültig) und letztes Update (Erfolg/Fehler, aktuelle IP), Seite **DynDNS**.
-- **OpenCode** – LaunchAgent vorhanden, Dienst über launchd aktiv (`ai.opencode.service`), Server-Prozess (`opencode serve --service`), Standardport 49374 lauscht.
+- **OpenCode** – LaunchAgent vorhanden, Dienst über launchd aktiv (`ai.opencode.service`), Server-Prozess (`opencode serve --service`), Standardport 49374 lauscht; installierte und aktuelle CLI-Version werden verglichen.
 - **macOS** – `sleep 0`, `autorestart 1`, `womp 1`, Firewall, FileVault (Warnung), automatische Updates (Seite **System**).
 - **System** – auf der Seite **System** gebündelt; die Prüfungen auf fremde WireGuard-Dienste/-Interfaces erscheinen auf der Seite **WireGuard**.
 
@@ -65,6 +65,8 @@ Voraussetzungen: Xcode (SwiftUI-Makros), macOS 14+ (Liquid Glass ab macOS 26, da
 ```sh
 swift build
 swift test
+swift build --product rothwire-server --product rothwire-serverd
+sh Tests/CommandLineTests/cli-validation.sh
 ./scripts/make-bundle.sh                      # build/Rothwire Server.app (ad-hoc signiert)
 ./scripts/make-pkg.sh                      # build/RothwireServer-<version>.pkg
 sudo installer -pkg build/RothwireServer-<version>.pkg -target /

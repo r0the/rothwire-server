@@ -191,6 +191,7 @@ struct SidebarView: View {
                             page: page,
                             selected: selection == page,
                             enabled: sidebarEnabled(for: page),
+                            enabledChange: sidebarEnabledChange(for: page),
                             status: sidebarStatus(for: page)
                         ) {
                             selection = page
@@ -257,6 +258,14 @@ struct SidebarView: View {
         return state.features[feature]
     }
 
+    private func sidebarEnabledChange(for page: AppPage) -> ((Bool) -> Void)? {
+        if page == .dyndns {
+            return { enabled in model.setDynDNSEnabled(enabled) }
+        }
+        guard let feature = page.feature else { return nil }
+        return { enabled in model.setFeature(feature, enabled) }
+    }
+
     private func sidebarStatus(for page: AppPage) -> CheckState? {
         guard let state = model.state else { return nil }
         if page == .dyndns {
@@ -273,46 +282,62 @@ struct SidebarItem: View {
     let page: AppPage
     let selected: Bool
     let enabled: Bool?
+    let enabledChange: ((Bool) -> Void)?
     let status: CheckState?
     let action: () -> Void
 
     var body: some View {
-        Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: page.symbol)
-                    .font(.system(size: 15, weight: .semibold))
-                    .frame(width: 22)
-                    .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
-                Text(page.title)
-                    .font(.callout.weight(selected ? .semibold : .regular))
-                    .foregroundStyle(selected ? Color.white : Color.primary)
-                Spacer(minLength: 4)
-                if let enabled {
-                    Text(enabled ? "an" : "aus")
-                        .font(.caption2.weight(.medium))
-                        .foregroundStyle(selected ? Color.white.opacity(0.85) : .secondary)
+        HStack(spacing: 0) {
+            Button(action: action) {
+                HStack(spacing: 10) {
+                    Image(systemName: page.symbol)
+                        .font(.system(size: 15, weight: .semibold))
+                        .frame(width: 22)
+                        .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
+                    Text(page.title)
+                        .font(.callout.weight(selected ? .semibold : .regular))
+                        .foregroundStyle(selected ? Color.white : Color.primary)
+                    Spacer(minLength: 4)
+                    if let status {
+                        Circle()
+                            .fill(checkColor(status))
+                            .frame(width: 8, height: 8)
+                    }
                 }
-                if let status {
-                    Circle()
-                        .fill(checkColor(status))
-                        .frame(width: 8, height: 8)
-                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .padding(.horizontal, 12)
-            .padding(.vertical, 9)
-            .background {
-                if selected {
-                    RoundedRectangle(cornerRadius: 12, style: .continuous)
-                        .fill(Color.accentColor.opacity(0.85))
-                        .overlay(
-                            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                                .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
-                        )
-                }
+            .buttonStyle(.plain)
+            .frame(maxWidth: .infinity, alignment: .leading)
+
+            if let enabled, let enabledChange {
+                Toggle(page.title, isOn: Binding(
+                    get: { enabled },
+                    set: enabledChange
+                ))
+                .toggleStyle(.switch)
+                .labelsHidden()
+                .padding(.trailing, 12)
+            } else if let enabled {
+                Text(enabled ? "an" : "aus")
+                    .font(.caption2.weight(.medium))
+                    .foregroundStyle(selected ? Color.white.opacity(0.85) : .secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 9)
             }
-            .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
         }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background {
+            if selected {
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.85))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 12, style: .continuous)
+                            .strokeBorder(Color.white.opacity(0.25), lineWidth: 1)
+                    )
+            }
+        }
     }
 }
 

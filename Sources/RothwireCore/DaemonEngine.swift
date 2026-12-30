@@ -425,6 +425,9 @@ public final class DaemonEngine {
         lastCheckAt = nil
         cachedChecks.removeAll()
         addEvent("Zustand über API aktualisiert", now: Date())
+        // Reconcile before returning so API clients immediately receive fresh
+        // checks instead of waiting for the next daemon loop iteration.
+        tickLocked(now: Date())
         return DaemonAPIState(
             state: valid,
             revision: StateStore.revision(for: data),

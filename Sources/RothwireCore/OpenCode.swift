@@ -9,6 +9,9 @@ public enum OpenCode {
     /// and WSL (Windows uses 28894). Rothwire does not read OpenCode's config file.
     public static let defaultPort = 49374
     public static let processPattern = "opencode serve --service"
+    /// Official OpenCode CLI update endpoint. The response contains the latest
+    /// npm CLI version as `version`.
+    public static let latestVersionURL = "https://opencode.ai/update/api/latest/cli/npm"
 
     public static var defaultURLString: String { "http://\(defaultHost):\(defaultPort)" }
 

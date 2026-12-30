@@ -31,6 +31,35 @@ final class DaemonAPITests: XCTestCase {
         ))
     }
 
+    func testAPISetStateReconcilesAndPublishesFreshChecks() throws {
+        let system = makeHealthySystem(
+            state: makeTestState(features: FeatureFlags(ssh: true), users: ["alice"])
+        )
+        let paths = system.paths
+        try StateStore(paths: paths).save(system.state)
+        let engine = DaemonEngine(paths: paths, runner: system.runner, checkInterval: 1)
+        let current = engine.apiGetState()
+        var disabled = system.state
+        disabled.features.ssh = false
+
+        system.runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
+                          "\"com.apple.screensharing\" => disabled\n\"com.openssh.sshd\" => disabled\n")
+        system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                          "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n")
+
+        _ = try engine.apiSetState(
+            disabled,
+            expectedRevision: current.revision,
+            createOnly: false
+        )
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.sshDropInURL.path))
+        let snapshot = try XCTUnwrap(StatusStore(paths: paths).load())
+        XCTAssertEqual(snapshot.check(id: "ssh.service")?.state, .ok)
+        XCTAssertEqual(snapshot.check(id: "ssh.config")?.state, .disabled)
+        XCTAssertNotNil(snapshot.latestReconcile)
+    }
+
     func testInvalidStateIsReturnedAsError() throws {
         let paths = makeTempPaths()
         let engine = DaemonEngine(paths: paths, runner: FakeCommandRunner())

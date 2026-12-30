@@ -5,10 +5,12 @@ import Foundation
 public struct CheckEvaluator: Sendable {
     public let paths: RothwirePaths
     public let tools: ToolPaths
+    private let openCodeVersionCache: OpenCodeVersionCache
 
     public init(paths: RothwirePaths, tools: ToolPaths? = nil) {
         self.paths = paths
         self.tools = tools ?? ToolPaths(directory: paths.toolsDirectory)
+        self.openCodeVersionCache = OpenCodeVersionCache()
     }
 
     public func evaluate(
@@ -27,7 +29,7 @@ public struct CheckEvaluator: Sendable {
         results += vncChecks(state: state, t: toolkit, isRoot: isRoot)
         results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, endpoint: endpoint, dyndns: dyndns, isRoot: isRoot, now: now)
         results += dyndnsChecks(state: state, endpoint: endpoint, dyndns: dyndns)
-        results += opencodeChecks(state: state, t: toolkit)
+        results += opencodeChecks(state: state, t: toolkit, runner: runner, now: now)
         results += macChecks(state: state, t: toolkit)
         results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
         return results
@@ -612,7 +614,12 @@ public struct CheckEvaluator: Sendable {
 
     /// Observes the OpenCode background service (`opencode serve --service`) of the
     /// configured API owner. Monitoring only – OpenCode installs and manages the service itself.
-    private func opencodeChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+    private func opencodeChecks(
+        state: DesiredState,
+        t: SystemToolkit,
+        runner: CommandRunning,
+        now: Date
+    ) -> [CheckResult] {
         var out: [CheckResult] = []
         let home = paths.userHomeDirectory
         let label = OpenCode.serviceLabel
@@ -670,10 +677,36 @@ public struct CheckEvaluator: Sendable {
                             hint: "Standardport des OpenCode-Dienstes laut Doku (macOS). Mit `opencode service status` prüfen; ein abweichend konfigurierter Port wird nicht geprüft."))
         }
 
+        if state.features.opencode {
+            out.append(openCodeVersionCheck(runner: runner, now: now))
+        } else {
+            // Do not start a network probe for a disabled feature.
+            out.append(make("opencode.version", "OpenCode", "Version", feature: .opencode, state: .disabled,
+                            desired: "Installierte und aktuelle Version vergleichen", actual: "Feature ist aus"))
+        }
+
         if !state.features.opencode {
             return out.map { disabledCopy($0, feature: .opencode) }
         }
         return out
+    }
+
+    private func openCodeVersionCheck(runner: CommandRunning, now: Date) -> CheckResult {
+        let status = openCodeVersionCache.status(runner: runner, now: now)
+        let desired = "Installierte und aktuelle Version vergleichen"
+        switch status {
+        case .checked(let installed, let latest):
+            let updateAvailable = installed < latest
+            return make("opencode.version", "OpenCode", "Version", feature: .opencode,
+                        state: updateAvailable ? .warning : .info,
+                        desired: desired,
+                        actual: "installiert \(installed.description), online \(latest.description)",
+                        hint: updateAvailable ? "OpenCode auf Version \(latest.description) aktualisieren." : nil)
+        case .failed(let message):
+            return make("opencode.version", "OpenCode", "Version", feature: .opencode, state: .error,
+                        desired: desired, actual: message,
+                        hint: "Mit `opencode --version` und der Internetverbindung prüfen.")
+        }
     }
 
     // MARK: - macOS settings

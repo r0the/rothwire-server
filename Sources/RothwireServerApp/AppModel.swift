@@ -128,6 +128,7 @@ final class AppModel: ObservableObject {
             stateRevision = updated.revision
             stateExists = updated.exists
             saveError = nil
+            refreshStatus()
             return updated
         } catch {
             saveError = error.localizedDescription
@@ -168,6 +169,12 @@ final class AppModel: ObservableObject {
     func setFeature(_ feature: Feature, _ enabled: Bool) {
         guard var candidate = state else { return }
         candidate.features[feature] = enabled
+        _ = saveCandidate(candidate)
+    }
+
+    func setDynDNSEnabled(_ enabled: Bool) {
+        guard var candidate = state else { return }
+        candidate.dynDNS.enabled = enabled
         _ = saveCandidate(candidate)
     }
 
@@ -229,6 +236,7 @@ final class AppModel: ObservableObject {
             try apiClient.reconcile()
             apiReachable = true
             saveError = nil
+            refreshStatus()
         } catch {
             apiReachable = false
             saveError = error.localizedDescription

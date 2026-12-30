@@ -62,6 +62,9 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
     runner.stub("/usr/bin/pgrep", ["-x", "screensharingd"], result: CommandResult(exitCode: 0, stdout: "123\n"))
     runner.stubOutput("/bin/launchctl", ["print", "gui/\(uid)/\(OpenCode.serviceLabel)"], "state = running\n")
     runner.stubOutput("/usr/bin/pgrep", ["-u", uid, "-f", OpenCode.processPattern], "4321\n")
+    runner.stubOutput("/usr/bin/env", ["opencode", "--version"], "v2.7.0\n")
+    runner.stubOutput("/usr/bin/curl", ["-fsS", "-m", "5", OpenCode.latestVersionURL],
+                      #"{"name":"cli","distribution":"npm","version":"2.7.0"}"#)
     runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
                       "passwordauthentication no\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers \(state.users.joined(separator: " "))\n")
     runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 0\n womp 1\n autorestart 1\n displaysleep 10\n")
@@ -106,7 +109,7 @@ final class CheckEvaluatorTests: XCTestCase {
         for expected in ["ssh.include", "ssh.service", "ssh.config", "ssh.effective", "ssh.user.alice", "ssh.user.bob",
                          "vnc.service", "vnc.listen", "vnc.users", "vnc.display",
                          "wg.tools", "wg.interface", "wg.config", "wg.port", "wg.endpoint",
-                         "opencode.launchagent", "opencode.service", "opencode.process", "opencode.port",
+                         "opencode.launchagent", "opencode.service", "opencode.process", "opencode.port", "opencode.version",
                          "macos.sleep", "macos.autorestart", "macos.womp", "macos.firewall", "macos.filevault", "macos.updates",
                          "system.conflict.services", "system.conflict.wireguard"] {
             XCTAssertTrue(ids.contains(expected), "Check fehlt: \(expected)")
@@ -164,6 +167,19 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
+    func testOpenCodeVersionCheckWarnsWhenUpdateIsAvailable() {
+        let system = makeHealthySystem()
+        system.runner.stubOutput("/usr/bin/env", ["opencode", "--version"], "v2.5.1\n")
+        system.runner.stubOutput("/usr/bin/curl", ["-fsS", "-m", "5", OpenCode.latestVersionURL],
+                          #"{"name":"cli","distribution":"npm","version":"2.7.0"}"#)
+        let evaluator = CheckEvaluator(paths: system.paths)
+        let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: system.runtime, isRoot: false)
+        let version = results.first { $0.id == "opencode.version" }
+        XCTAssertEqual(version?.state, .warning)
+        XCTAssertEqual(version?.actual, "installiert 2.5.1, online 2.7.0")
+        XCTAssertTrue(version?.hint?.contains("2.7.0") == true)
+    }
+
     func testDetectsDriftAndBrokenSettings() {
         let system = makeHealthySystem()
         let runner = system.runner
@@ -208,7 +224,10 @@ final class CheckEvaluatorTests: XCTestCase {
             XCTAssertEqual(id["vnc.users"]?.state, .disabled)
             XCTAssertEqual(id["wg.tools"]?.state, .disabled)
             XCTAssertEqual(id["opencode.service"]?.state, .disabled)
+            XCTAssertEqual(id["opencode.version"]?.state, .disabled)
         }
+        XCTAssertFalse(system.runner.didRun("/usr/bin/env", containing: "opencode --version"))
+        XCTAssertFalse(system.runner.didRun("/usr/bin/curl", containing: OpenCode.latestVersionURL))
         XCTAssertEqual(results.first { $0.id == "macos.sleep" }?.state, .disabled)
         XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.state, .disabled)
         XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.feature, .wireguard)

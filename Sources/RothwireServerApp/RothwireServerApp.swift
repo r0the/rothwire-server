@@ -1,3 +1,4 @@
+import RothwireCore
 import SwiftUI
 
 @main
@@ -5,7 +6,7 @@ struct RothwireServerApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        Window("Rothwire Server", id: "main") {
+        Window("Rothwire Server \(rothwireVersion)", id: "main") {
             ContentView()
                 .environmentObject(model)
         }
