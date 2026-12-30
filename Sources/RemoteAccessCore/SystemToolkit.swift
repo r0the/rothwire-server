@@ -1,0 +1,289 @@
+import Foundation
+
+/// Read-only helpers around macOS system commands, shared by checks and the
+/// reconciler. Everything goes through `CommandRunning`, so tests can fake it.
+public struct SystemToolkit: Sendable {
+    public let runner: CommandRunning
+    public let paths: RemoteAccessPaths
+    public let tools: ToolPaths
+
+    public init(runner: CommandRunning, paths: RemoteAccessPaths, tools: ToolPaths) {
+        self.runner = runner
+        self.paths = paths
+        self.tools = tools
+    }
+
+    // MARK: - launchd
+
+    /// Parses `launchctl print-disabled system` into `label -> disabled`.
+    public func serviceDisabledOverrides() -> [String: Bool]? {
+        let r = runner.run("/bin/launchctl", ["print-disabled", "system"], timeout: 5)
+        guard r.ok else { return nil }
+        var result: [String: Bool] = [:]
+        for line in r.stdout.split(separator: "\n") {
+            let text = line.trimmingCharacters(in: .whitespaces)
+            guard text.hasPrefix("\""), let arrow = text.range(of: "=>") else { continue }
+            let labelPart = text[text.index(after: text.startIndex)..<arrow.lowerBound]
+            let label = labelPart.trimmingCharacters(in: CharacterSet(charactersIn: "\" "))
+            let value = text[arrow.upperBound...].trimmingCharacters(in: .whitespaces)
+            switch value {
+            case "disabled", "true":
+                result[label] = true
+            case "enabled", "false":
+                result[label] = false
+            default:
+                continue
+            }
+        }
+        return result
+    }
+
+    /// `true` only when launchd explicitly disables the service.
+    public func isServiceDisabled(_ label: String) -> Bool {
+        guard let overrides = serviceDisabledOverrides() else { return false }
+        return overrides[label] ?? false
+    }
+
+    public func isServiceLoaded(_ label: String) -> Bool {
+        runner.run("/bin/launchctl", ["print", "system/\(label)"], timeout: 5).ok
+    }
+
+    // MARK: - Processes and ports
+
+    public func processRunning(_ name: String) -> Bool {
+        runner.run("/usr/bin/pgrep", ["-x", name], timeout: 3).ok
+    }
+
+    /// Local TCP/UDP ports in LISTEN/registered state from `netstat`.
+    public func listeningPorts(proto: String) -> Set<Int>? {
+        let r = runner.run("/usr/sbin/netstat", ["-an", "-p", proto], timeout: 5)
+        guard r.ok else { return nil }
+        var ports = Set<Int>()
+        for line in r.stdout.split(separator: "\n") {
+            let cols = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard cols.count >= 4 else { continue }
+            if proto == "tcp" {
+                guard cols.last == "LISTEN" else { continue }
+            } else {
+                guard cols[0].hasPrefix("udp") else { continue }
+            }
+            let local = cols[3]
+            guard let dot = local.lastIndex(of: ".") else { continue }
+            if let port = Int(local[local.index(after: dot)...]) {
+                ports.insert(port)
+            }
+        }
+        return ports
+    }
+
+    public func portListening(_ port: Int, proto: String = "tcp") -> Bool? {
+        guard let ports = listeningPorts(proto: proto) else { return nil }
+        return ports.contains(port)
+    }
+
+    // MARK: - SSH
+
+    public static func renderSSHDDropIn(users: [String]) -> String {
+        var lines = [
+            "# Managed by Remote Access. Changes will be overwritten.",
+            "PasswordAuthentication no",
+            "KbdInteractiveAuthentication no",
+            "PubkeyAuthentication yes",
+            "PermitRootLogin no",
+        ]
+        if !users.isEmpty {
+            lines.append("AllowUsers \(users.joined(separator: " "))")
+        }
+        return lines.joined(separator: "\n") + "\n"
+    }
+
+    public func sshConfigIncludesDropIn() -> Bool? {
+        guard let text = try? String(contentsOf: paths.sshMainConfigURL, encoding: .utf8) else {
+            return nil
+        }
+        for line in text.split(separator: "\n") {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed.hasPrefix("#") { continue }
+            let lower = trimmed.lowercased()
+            if lower.hasPrefix("include ") && lower.contains("sshd_config.d") {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// Effective configuration from `sshd -T`.
+    public func sshdEffectiveConfig() -> (ok: Bool, values: [String: String], error: String?) {
+        let r = runner.run("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path], timeout: 5)
+        guard r.ok else {
+            return (false, [:], r.combinedOutput)
+        }
+        var values: [String: String] = [:]
+        for line in r.stdout.split(separator: "\n") {
+            let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
+            guard let key = parts.first?.lowercased() else { continue }
+            values[key] = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+        }
+        return (true, values, nil)
+    }
+
+    /// Compares effective `sshd -T` values with the desired key-only setup.
+    public static func sshdMismatches(values: [String: String], users: [String]) -> [String] {
+        var wrong: [String] = []
+        if values["passwordauthentication"] != "no" {
+            wrong.append("PasswordAuthentication \(values["passwordauthentication"] ?? "?")")
+        }
+        if values["kbdinteractiveauthentication"] != "no" {
+            wrong.append("KbdInteractiveAuthentication \(values["kbdinteractiveauthentication"] ?? "?")")
+        }
+        if values["pubkeyauthentication"] != "yes" {
+            wrong.append("PubkeyAuthentication \(values["pubkeyauthentication"] ?? "?")")
+        }
+        if values["permitrootlogin"] != "no" {
+            wrong.append("PermitRootLogin \(values["permitrootlogin"] ?? "?")")
+        }
+        let allow = (values["allowusers"] ?? "").split(separator: " ").map(String.init)
+        if users.isEmpty {
+            wrong.append("keine Benutzer konfiguriert")
+        } else if Set(allow) != Set(users) {
+            wrong.append("AllowUsers \(values["allowusers"] ?? "(nicht gesetzt)")")
+        }
+        return wrong
+    }
+
+    // MARK: - Users and Screen Sharing ACL
+
+    public func homeDirectory(of user: String) -> String? {
+        let r = runner.run("/usr/bin/dscl", [".", "-read", "/Users/\(user)", "NFSHomeDirectory"], timeout: 5)
+        guard r.ok else { return nil }
+        guard let range = r.stdout.range(of: "NFSHomeDirectory:") else { return nil }
+        let path = r.stdout[range.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        return path.isEmpty ? nil : path
+    }
+
+    public func userID(of user: String) -> Int? {
+        let r = runner.run("/usr/bin/id", ["-u", user], timeout: 3)
+        guard r.ok else { return nil }
+        return Int(r.stdout.trimmingCharacters(in: .whitespacesAndNewlines))
+    }
+
+    public func user(_ user: String, isInGroup group: String) -> Bool {
+        let r = runner.run("/usr/bin/id", ["-Gn", user], timeout: 3)
+        guard r.ok else { return false }
+        let groups = r.stdout.split(whereSeparator: { $0 == " " || $0 == "\n" }).map(String.init)
+        return groups.contains(group)
+    }
+
+    public static let screenSharingACLGroup = "com.apple.access_screensharing"
+
+    /// macOS creates this group only when Screen Sharing is limited to specific users.
+    public func screenSharingACLGroupExists() -> Bool {
+        runner.run("/usr/bin/dscl", [".", "-read", "/Groups/\(SystemToolkit.screenSharingACLGroup)", "RecordName"], timeout: 5).ok
+    }
+
+    // MARK: - Energy and security settings
+
+    /// Values from `pmset -g custom` (later sections override earlier ones for the same key).
+    public func pmsetValues() -> [String: Int]? {
+        let r = runner.run("/usr/bin/pmset", ["-g", "custom"], timeout: 5)
+        guard r.ok else { return nil }
+        var values: [String: Int] = [:]
+        for line in r.stdout.split(separator: "\n") {
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard parts.count >= 2, let value = Int(parts[1]) else { continue }
+            values[parts[0]] = value
+        }
+        return values.isEmpty ? nil : values
+    }
+
+    public func firewallEnabled() -> Bool? {
+        let r = runner.run("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], timeout: 5)
+        guard r.ok else { return nil }
+        guard let range = r.stdout.range(of: "State = ") else { return nil }
+        let rest = r.stdout[range.upperBound...]
+        let digits = rest.prefix { $0.isNumber }
+        guard let state = Int(digits) else { return nil }
+        return state != 0
+    }
+
+    public func fileVaultEnabled() -> Bool? {
+        let r = runner.run("/usr/bin/fdesetup", ["status"], timeout: 5)
+        guard r.ok else { return nil }
+        if r.stdout.contains("FileVault is On") { return true }
+        if r.stdout.contains("FileVault is Off") { return false }
+        return nil
+    }
+
+    public func automaticUpdates() -> (installMacOS: Bool, critical: Bool)? {
+        let r = runner.run("/usr/bin/defaults", ["export", "/Library/Preferences/com.apple.SoftwareUpdate", "-"], timeout: 5)
+        guard r.ok, let data = r.stdout.data(using: .utf8) else { return nil }
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil),
+              let dict = plist as? [String: Any] else { return nil }
+        return (boolValue(dict["AutomaticallyInstallMacOSUpdates"]), boolValue(dict["CriticalUpdateInstall"]))
+    }
+
+    private func boolValue(_ value: Any?) -> Bool {
+        if let b = value as? Bool { return b }
+        if let n = value as? NSNumber { return n.intValue != 0 }
+        if let s = value as? String { return s == "1" || s.lowercased() == "true" }
+        return false
+    }
+
+    // MARK: - Displays
+
+    public func displayCount() -> Int? {
+        let r = runner.run("/usr/sbin/system_profiler", ["SPDisplaysDataType"], timeout: 20)
+        guard r.ok else { return nil }
+        return r.stdout.components(separatedBy: "Resolution").count - 1
+    }
+
+    // MARK: - WireGuard / processes
+
+    public func wireguardGoProcessCount() -> Int? {
+        let r = runner.run("/bin/ps", ["-axo", "pid=,command="], timeout: 5)
+        guard r.ok else { return nil }
+        return r.stdout.split(separator: "\n").filter { $0.contains("wireguard-go") && !$0.contains("grep") }.count
+    }
+
+    /// Socket files in `/var/run/wireguard` (one per userspace interface).
+    public func wireguardSocketInterfaces() -> [String] {
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: paths.runDirectory.path) else {
+            return []
+        }
+        return names
+            .filter { $0.hasSuffix(".sock") }
+            .map { String($0.dropLast(".sock".count)) }
+            .sorted()
+    }
+
+    public func interfaceHasAddress(_ interface: String, ip: String) -> Bool? {
+        let r = runner.run("/sbin/ifconfig", [interface], timeout: 3)
+        guard r.ok else { return false }
+        let tokens = r.stdout.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
+        for (index, token) in tokens.enumerated() where token == "inet" && index + 1 < tokens.count {
+            let address = tokens[index + 1].split(separator: "/").first.map(String.init) ?? tokens[index + 1]
+            if address == ip { return true }
+        }
+        return false
+    }
+}
+
+public func formatBytes(_ value: UInt64) -> String {
+    if value < 1024 { return "\(value) B" }
+    let units = ["KB", "MB", "GB", "TB"]
+    var number = Double(value) / 1024.0
+    var index = 0
+    while number >= 1024 && index < units.count - 1 {
+        number /= 1024.0
+        index += 1
+    }
+    return String(format: "%.1f %@", number, units[index])
+}
+
+public func formatDuration(_ interval: TimeInterval) -> String {
+    let seconds = max(0, Int(interval))
+    if seconds < 60 { return "\(seconds) s" }
+    if seconds < 3600 { return "\(seconds / 60) min" }
+    if seconds < 86400 { return "\(seconds / 3600) h \(seconds % 3600 / 60) min" }
+    return "\(seconds / 86400) d \(seconds % 86400 / 3600) h"
+}

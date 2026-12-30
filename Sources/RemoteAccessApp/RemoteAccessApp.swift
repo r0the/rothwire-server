@@ -1,0 +1,57 @@
+import SwiftUI
+
+@main
+struct RemoteAccessApp: App {
+    @StateObject private var model = AppModel()
+
+    var body: some Scene {
+        Window("Remote Access", id: "main") {
+            ContentView()
+                .environmentObject(model)
+        }
+        .defaultSize(width: 860, height: 680)
+
+        MenuBarExtra {
+            MenuBarContent()
+                .environmentObject(model)
+        } label: {
+            Image(systemName: model.menuBarSymbol)
+        }
+        .menuBarExtraStyle(.menu)
+    }
+}
+
+struct MenuBarContent: View {
+    @EnvironmentObject private var model: AppModel
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Text("Remote Access – \(model.headline)")
+        Divider()
+        if model.daemonReachable, let status = model.status {
+            let problems = status.checks.filter { $0.state == .error || $0.state == .warning }
+            if problems.isEmpty {
+                Text("Alle Checks OK")
+            } else {
+                ForEach(problems.prefix(6)) { check in
+                    Text("\(checkSymbol(check.state)) \(check.title): \(check.actual)")
+                }
+            }
+        } else {
+            Text("Hintergrunddienst nicht erreichbar")
+        }
+        Divider()
+        Button("Fenster öffnen") {
+            openWindow(id: "main")
+            NSApp.activate(ignoringOtherApps: true)
+        }
+        Button("Jetzt prüfen & reparieren") {
+            model.triggerReconcile()
+        }
+        .disabled(model.state == nil)
+        Divider()
+        Button("Remote Access beenden") {
+            NSApp.terminate(nil)
+        }
+    }
+}

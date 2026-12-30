@@ -1,0 +1,149 @@
+import XCTest
+@testable import RemoteAccessCore
+
+final class CoreTests: XCTestCase {
+    func testKeyDerivationMatchesWireGuardVector() {
+        // `wg pubkey` for this private key.
+        let privateKey = "yAnz5TF+lXXJte14tji3zlMNq+hd2rYUIgJBgB3fBmk="
+        XCTAssertEqual(WireGuardKey.publicKey(fromPrivateKey: privateKey), "HIgo9xNzJMWLKASShiTqIybxZ0U3wGLiUeJ1PKf8ykw=")
+    }
+
+    func testGeneratedKeysAreClampedAndValid() {
+        let key = WireGuardKey.generatePrivateKey()
+        XCTAssertTrue(WireGuardKey.isValidPrivateKey(key))
+        let data = Data(base64Encoded: key)!
+        XCTAssertEqual(data[0] & 0x07, 0)
+        XCTAssertEqual(data[31] & 0x80, 0)
+        XCTAssertEqual(data[31] & 0x40, 0x40)
+        XCTAssertNotNil(WireGuardKey.publicKey(fromPrivateKey: key))
+        XCTAssertNotEqual(key, WireGuardKey.generatePrivateKey())
+        XCTAssertFalse(WireGuardKey.isValidPrivateKey("not-a-key"))
+    }
+
+    func testCidrParsing() {
+        let cidr = Cidr4("10.77.0.1/24")
+        XCTAssertNotNil(cidr)
+        XCTAssertEqual(cidr?.ip, "10.77.0.1")
+        XCTAssertEqual(cidr?.netmask, "255.255.255.0")
+        XCTAssertEqual(cidr?.networkAddress, "10.77.0.0")
+        XCTAssertEqual(cidr?.subnet, "10.77.0.0/24")
+        XCTAssertNil(Cidr4("10.77.0.1"))
+        XCTAssertNil(Cidr4("10.77.0.1/33"))
+        XCTAssertNil(Cidr4("10.77.0.256/24"))
+        XCTAssertEqual(Cidr4("192.168.1.10/32")?.subnet, "192.168.1.10/32")
+    }
+
+    func testPeerAddressAllocation() throws {
+        var state = makeTestState(users: ["alice"])
+        XCTAssertEqual(state.peers.first?.address, "10.77.0.2")
+        let second = try state.addPeer(name: "Laptop")
+        XCTAssertEqual(second.address, "10.77.0.3")
+        XCTAssertNotNil(second.presharedKey)
+        XCTAssertThrowsError(try state.addPeer(name: "iPhone")) { error in
+            XCTAssertEqual(error as? PeerError, .duplicateName("iPhone"))
+        }
+        XCTAssertThrowsError(try state.addPeer(name: "  "))
+        state.removePeer(id: second.id)
+        XCTAssertEqual(state.peers.count, 1)
+        let third = try state.addPeer(name: "Laptop 2", presharedKey: false)
+        XCTAssertEqual(third.address, "10.77.0.3")
+        XCTAssertNil(third.presharedKey)
+        XCTAssertEqual(WireGuardKey.publicKey(fromPrivateKey: third.privateKey), third.publicKey)
+    }
+
+    func testServerAndClientConfigRendering() {
+        let state = makeTestState(users: ["alice"])
+        let peer = state.peers[0]
+
+        let serverConf = WireGuardConfig.renderServerConf(state)
+        XCTAssertTrue(serverConf.contains("Address = 10.77.0.1/24"))
+        XCTAssertTrue(serverConf.contains("ListenPort = 51820"))
+        XCTAssertTrue(serverConf.contains("PublicKey = \(peer.publicKey)"))
+        XCTAssertTrue(serverConf.contains("AllowedIPs = 10.77.0.2/32"))
+        XCTAssertTrue(serverConf.contains("PresharedKey = \(peer.presharedKey ?? "")"))
+
+        let setconf = WireGuardConfig.renderSetconf(state)
+        XCTAssertFalse(setconf.contains("Address ="))
+        XCTAssertTrue(setconf.contains("PrivateKey = \(state.wireguard.privateKey)"))
+
+        let client = WireGuardConfig.renderClientConf(state, peer: peer)
+        XCTAssertTrue(client.contains("PrivateKey = \(peer.privateKey)"))
+        XCTAssertTrue(client.contains("Address = 10.77.0.2/32"))
+        XCTAssertTrue(client.contains("Endpoint = vpn.example.com:51820"))
+        XCTAssertTrue(client.contains("AllowedIPs = 10.77.0.0/24"))
+        XCTAssertTrue(client.contains("PersistentKeepalive = 25"))
+        XCTAssertFalse(client.contains("Address = 10.77.0.0/24"))
+        let serverPub = WireGuardKey.publicKey(fromPrivateKey: state.wireguard.privateKey)
+        XCTAssertTrue(client.contains("PublicKey = \(serverPub ?? "")"))
+
+        // Placeholder endpoint when none is configured.
+        var empty = state
+        empty.wireguard.endpoint = ""
+        let placeholder = WireGuardConfig.renderClientConf(empty, peer: peer)
+        XCTAssertTrue(placeholder.contains("Endpoint = 192.0.2.1:51820"))
+        XCTAssertTrue(placeholder.contains("Endpoint fehlt"))
+    }
+
+    func testDumpParsing() {
+        let dump = [
+            "cHJpdmF0ZQ==\td2cHB1Yg==\t51820\toff",
+            "cGVlcnB1Yg==\t(none)\t203.0.113.5:12345\t10.77.0.2/32\t1700000000\t1024\t2048\t25",
+            "cGVlcjI=\t(none)\t(none)\t10.77.0.3/32\t0\t0\t0\toff",
+        ].joined(separator: "\n")
+        let runtime = WireGuardConfig.parseDump(dump)
+        XCTAssertEqual(runtime?.listenPort, 51820)
+        XCTAssertEqual(runtime?.publicKey, "d2cHB1Yg==")
+        XCTAssertEqual(runtime?.peers.count, 2)
+        XCTAssertEqual(runtime?.peers[0].endpoint, "203.0.113.5:12345")
+        XCTAssertEqual(runtime?.peers[0].latestHandshake, Date(timeIntervalSince1970: 1700000000))
+        XCTAssertEqual(runtime?.peers[0].rxBytes, 1024)
+        XCTAssertEqual(runtime?.peers[0].txBytes, 2048)
+        XCTAssertNil(runtime?.peers[1].latestHandshake)
+        XCTAssertEqual(runtime?.peers[1].endpoint, "")
+        XCTAssertNil(WireGuardConfig.parseDump(""))
+    }
+
+    func testStateRoundTripAndValidation() throws {
+        let state = makeTestState(users: ["alice", "bob"])
+        let data = try StateStore.encode(state)
+        let decoded = try StateStore.decode(data)
+        XCTAssertEqual(decoded, state)
+        XCTAssertNoThrow(try state.validated())
+
+        var badUser = state
+        badUser.users = ["bad name"]
+        XCTAssertThrowsError(try badUser.validated())
+        var badPort = state
+        badPort.wireguard.listenPort = 70000
+        XCTAssertThrowsError(try badPort.validated())
+        var badEndpoint = state
+        badEndpoint.wireguard.endpoint = "http://example.com"
+        XCTAssertThrowsError(try badEndpoint.validated())
+        var badKey = state
+        badKey.wireguard.privateKey = ""
+        XCTAssertThrowsError(try badKey.validated())
+        var badPeer = state
+        badPeer.peers[0].address = "not-an-ip"
+        XCTAssertThrowsError(try badPeer.validated())
+    }
+
+    func testUserSanitizing() {
+        XCTAssertEqual(DesiredState.sanitizedUsers([" alice ", "bob", "alice", "bad name", "-x", "a_b-c.d"]), ["alice", "bob", "a_b-c.d"])
+        XCTAssertEqual(DesiredState.slug(for: "Mein iPhone (Privat)!"), "mein-iphone-privat")
+        XCTAssertEqual(DesiredState.slug(for: "!!!"), "peer")
+    }
+
+    func testStateStoreWritesPrivateFile() throws {
+        let paths = makeTempPaths()
+        let store = StateStore(paths: paths)
+        XCTAssertNil(try store.load())
+        let state = makeTestState(users: ["alice"])
+        try store.save(state)
+        let loaded = try store.load()
+        XCTAssertEqual(loaded, state)
+        let attrs = try FileManager.default.attributesOfItem(atPath: paths.stateFileURL.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+        let dirAttrs = try FileManager.default.attributesOfItem(atPath: paths.stateDirectory.path)
+        XCTAssertEqual((dirAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
+    }
+}

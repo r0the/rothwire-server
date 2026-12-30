@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key>
+    <string>dev.wintermute.remote-accessd</string>
+    <key>ProgramArguments</key>
+    <array>
+        <string>/Applications/RemoteAccess.app/Contents/MacOS/remote-accessd</string>
+        <string>--state</string>
+        <string>/Users/@USER@/Library/Application Support/RemoteAccess/state.json</string>
+        <string>--tools</string>
+        <string>/Library/PrivilegedHelperTools/remote-access/tools</string>
+        <string>--status</string>
+        <string>/Library/Application Support/RemoteAccess/status.json</string>
+        <string>--interval</string>
+        <string>@INTERVAL@</string>
+    </array>
+    <key>RunAtLoad</key>
+    <true/>
+    <key>KeepAlive</key>
+    <true/>
+    <key>ProcessType</key>
+    <string>Background</string>
+    <key>ThrottleInterval</key>
+    <integer>5</integer>
+    <key>StandardOutPath</key>
+    <string>/var/log/remote-accessd.log</string>
+    <key>StandardErrorPath</key>
+    <string>/var/log/remote-accessd.log</string>
+</dict>
+</plist>

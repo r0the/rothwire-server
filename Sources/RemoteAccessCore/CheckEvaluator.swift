@@ -1,0 +1,567 @@
+import Foundation
+
+/// Evaluates the complete check catalogue against the current system.
+/// All checks are read-only; repairs happen in `Reconciler`.
+public struct CheckEvaluator: Sendable {
+    public let paths: RemoteAccessPaths
+    public let tools: ToolPaths
+
+    public init(paths: RemoteAccessPaths, tools: ToolPaths? = nil) {
+        self.paths = paths
+        self.tools = tools ?? ToolPaths(directory: paths.toolsDirectory)
+    }
+
+    public func evaluate(
+        state: DesiredState,
+        runner: CommandRunning,
+        runtime: WireGuardRuntime? = nil,
+        wireguardLastError: String? = nil,
+        isRoot: Bool = geteuid() == 0,
+        now: Date = Date()
+    ) -> [CheckResult] {
+        let toolkit = SystemToolkit(runner: runner, paths: paths, tools: tools)
+        var results: [CheckResult] = []
+        results += sshChecks(state: state, t: toolkit)
+        results += vncChecks(state: state, t: toolkit)
+        results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, isRoot: isRoot, now: now)
+        results += macChecks(state: state, t: toolkit)
+        results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
+        return results
+    }
+
+    // MARK: - Helpers
+
+    private func make(
+        _ id: String,
+        _ category: String,
+        _ title: String,
+        feature: Feature? = nil,
+        state: CheckState,
+        desired: String,
+        actual: String,
+        hint: String? = nil,
+        canFix: Bool = false
+    ) -> CheckResult {
+        CheckResult(
+            id: id,
+            category: category,
+            title: title,
+            feature: feature,
+            state: state,
+            desired: desired,
+            actual: actual,
+            hint: hint,
+            canFix: canFix
+        )
+    }
+
+    private func disabledCopy(_ result: CheckResult, feature: Feature?) -> CheckResult {
+        var copy = result
+        copy.state = .disabled
+        copy.actual = "Feature ist aus"
+        copy.hint = nil
+        copy.canFix = false
+        if let feature { copy.feature = feature }
+        return copy
+    }
+
+    // MARK: - SSH
+
+    private func sshChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+        var out: [CheckResult] = []
+        let users = state.users
+        let wanted = SystemToolkit.renderSSHDDropIn(users: users)
+
+        // Include directive in the main sshd_config.
+        switch t.sshConfigIncludesDropIn() {
+        case .some(true):
+            out.append(make("ssh.include", "SSH", "Include in sshd_config", feature: .ssh, state: .ok,
+                            desired: "sshd_config.d wird eingebunden", actual: "Include vorhanden"))
+        case .some(false):
+            out.append(make("ssh.include", "SSH", "Include in sshd_config", feature: .ssh, state: .error,
+                            desired: "sshd_config.d wird eingebunden", actual: "Include fehlt",
+                            hint: "In /etc/ssh/sshd_config die Zeile „Include /etc/ssh/sshd_config.d/*“ ergänzen. Systemdateien werden nicht automatisch verändert."))
+        case .none:
+            out.append(make("ssh.include", "SSH", "Include in sshd_config", feature: .ssh, state: .error,
+                            desired: "sshd_config.d wird eingebunden", actual: "sshd_config nicht lesbar"))
+        }
+
+        // Drop-in file.
+        if let data = try? Data(contentsOf: paths.sshDropInURL), let text = String(data: data, encoding: .utf8) {
+            if text == wanted {
+                out.append(make("ssh.config", "SSH", "SSH-Drop-in", feature: .ssh, state: .ok,
+                                desired: "Key-only-Konfiguration für \(users.joined(separator: ", "))", actual: "entspricht dem Sollzustand"))
+            } else {
+                out.append(make("ssh.config", "SSH", "SSH-Drop-in", feature: .ssh, state: .error,
+                                desired: "Key-only-Konfiguration für \(users.joined(separator: ", "))", actual: "weicht vom Sollzustand ab",
+                                hint: "Drop-in wird neu geschrieben.", canFix: true))
+            }
+        } else if FileManager.default.fileExists(atPath: paths.sshDropInURL.path) {
+            out.append(make("ssh.config", "SSH", "SSH-Drop-in", feature: .ssh, state: .error,
+                            desired: "Key-only-Konfiguration", actual: "Datei nicht lesbar",
+                            hint: "Drop-in wird neu geschrieben.", canFix: true))
+        } else {
+            out.append(make("ssh.config", "SSH", "SSH-Drop-in", feature: .ssh, state: .error,
+                            desired: "Key-only-Konfiguration", actual: "Datei fehlt",
+                            hint: "Drop-in wird angelegt.", canFix: true))
+        }
+
+        // Effective sshd configuration.
+        let effective = t.sshdEffectiveConfig()
+        if !effective.ok {
+            out.append(make("ssh.effective", "SSH", "Effektive sshd-Konfiguration", feature: .ssh, state: .error,
+                            desired: "Key-only-Anmeldung, AllowUsers \(users.joined(separator: " "))",
+                            actual: "sshd -T fehlgeschlagen: \(effective.error ?? "unbekannter Fehler")",
+                            hint: "Konfiguration mit „sshd -t“ prüfen."))
+        } else {
+            let v = effective.values
+            let wrong = SystemToolkit.sshdMismatches(values: v, users: users)
+            let allow = (v["allowusers"] ?? "").split(separator: " ").map(String.init)
+            if wrong.isEmpty {
+                out.append(make("ssh.effective", "SSH", "Effektive sshd-Konfiguration", feature: .ssh, state: .ok,
+                                desired: "Key-only-Anmeldung, AllowUsers \(users.joined(separator: " "))",
+                                actual: "Key-only, AllowUsers \(allow.joined(separator: " "))"))
+            } else {
+                out.append(make("ssh.effective", "SSH", "Effektive sshd-Konfiguration", feature: .ssh, state: .error,
+                                desired: "Key-only-Anmeldung, AllowUsers \(users.joined(separator: " "))",
+                                actual: wrong.joined(separator: ", "),
+                                hint: "Drop-in schreiben und sshd per SIGHUP neu laden.",
+                                canFix: t.sshConfigIncludesDropIn() == true))
+            }
+        }
+
+        // Service and listener.
+        let serviceDisabled = t.isServiceDisabled("com.openssh.sshd")
+        let listening = t.portListening(22) ?? false
+        if serviceDisabled {
+            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
+                            desired: "aktiv, Port 22 lauscht", actual: "Dienst ist deaktiviert",
+                            hint: "Remote Login wird aktiviert.", canFix: true))
+        } else if !listening {
+            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
+                            desired: "aktiv, Port 22 lauscht", actual: "aktiviert, aber Port 22 lauscht nicht",
+                            hint: "Dienst wird gestartet.", canFix: true))
+        } else {
+            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .ok,
+                            desired: "aktiv, Port 22 lauscht", actual: "aktiv, Port 22 lauscht"))
+        }
+
+        // Per-user access.
+        for user in users {
+            out.append(sshUserCheck(user: user, t: t))
+        }
+        if users.isEmpty {
+            out.append(make("ssh.users", "SSH", "SSH-Benutzer", feature: .ssh, state: .error,
+                            desired: "mindestens ein Benutzer", actual: "keine Benutzer konfiguriert",
+                            hint: "In den Einstellungen Benutzer hinzufügen."))
+        }
+
+        if !state.features.ssh {
+            return out.map { disabledCopy($0, feature: .ssh) }
+        }
+        return out
+    }
+
+    private func sshUserCheck(user: String, t: SystemToolkit) -> CheckResult {
+        let id = "ssh.user.\(user)"
+        let title = "SSH-Zugang \(user)"
+        let desired = "Benutzer \(user) mit hinterlegtem Public Key"
+        guard let home = t.homeDirectory(of: user), let uid = t.userID(of: user) else {
+            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                        actual: "Benutzerkonto existiert nicht",
+                        hint: "Benutzer \(user) ist auf diesem Mac nicht angelegt.")
+        }
+        let sshDir = home + "/.ssh"
+        let keysPath = sshDir + "/authorized_keys"
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: sshDir) else {
+            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                        actual: "Kein ~/.ssh-Verzeichnis",
+                        hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
+        }
+        guard fm.fileExists(atPath: keysPath) else {
+            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                        actual: "Keine authorized_keys",
+                        hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
+        }
+        do {
+            let dirAttrs = try fm.attributesOfItem(atPath: sshDir)
+            let keyAttrs = try fm.attributesOfItem(atPath: keysPath)
+            let data = try Data(contentsOf: URL(fileURLWithPath: keysPath))
+            let content = String(decoding: data, as: UTF8.self)
+            let entries = content.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty && !$0.hasPrefix("#") }
+            guard !entries.isEmpty else {
+                return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                            actual: "authorized_keys ist leer",
+                            hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
+            }
+            let dirMode = (dirAttrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            let keyMode = (keyAttrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            let owner = (keyAttrs[.ownerAccountID] as? NSNumber)?.intValue ?? -1
+            var problems: [String] = []
+            if dirMode & 0o022 != 0 { problems.append("~/.ssh ist für Gruppe/Andere beschreibbar (\(String(dirMode, radix: 8)))") }
+            if keyMode & 0o022 != 0 { problems.append("authorized_keys ist für Gruppe/Andere beschreibbar (\(String(keyMode, radix: 8)))") }
+            if owner != uid { problems.append("authorized_keys gehört nicht \(user)") }
+            if problems.isEmpty {
+                return make(id, "SSH", title, feature: .ssh, state: .ok, desired: desired,
+                            actual: "\(entries.count) Schlüssel hinterlegt")
+            }
+            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                        actual: problems.joined(separator: "; "),
+                        hint: "chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys")
+        } catch {
+            let ns = error as NSError
+            if ns.domain == NSPOSIXErrorDomain && (ns.code == Int(EACCES) || ns.code == Int(EPERM)) {
+                return make(id, "SSH", title, feature: .ssh, state: .info, desired: desired,
+                            actual: "nicht lesbar ohne Root",
+                            hint: "Wird vom Hintergrunddienst geprüft.")
+            }
+            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                        actual: "nicht prüfbar: \(error.localizedDescription)")
+        }
+    }
+
+    // MARK: - VNC
+
+    private func vncChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+        var out: [CheckResult] = []
+
+        let disabled = t.isServiceDisabled("com.apple.screensharing")
+        let running = t.processRunning("screensharingd")
+        if disabled || !running {
+            let actual = disabled ? "Dienst ist deaktiviert" : "Dienst läuft nicht (screensharingd fehlt)"
+            out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .error,
+                            desired: "aktiv, screensharingd läuft", actual: actual,
+                            hint: "Bildschirmfreigabe wird aktiviert (ggf. in den Systemeinstellungen bestätigen).", canFix: true))
+        } else {
+            out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .ok,
+                            desired: "aktiv, screensharingd läuft", actual: "aktiv, screensharingd läuft"))
+        }
+
+        let listening = t.portListening(5900) ?? false
+        if listening {
+            out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .ok,
+                            desired: "Port 5900 lauscht", actual: "Port 5900 lauscht"))
+        } else {
+            out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .error,
+                            desired: "Port 5900 lauscht", actual: "Port 5900 lauscht nicht",
+                            hint: "Bildschirmfreigabe starten.", canFix: true))
+        }
+
+        // User ACL: macOS only creates the group when access is restricted.
+        if !t.screenSharingACLGroupExists() {
+            out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .ok,
+                            desired: "Zugriff für \(state.users.joined(separator: ", "))",
+                            actual: "Alle Benutzer zugelassen (keine Einschränkungsgruppe)"))
+        } else {
+            let missing = state.users.filter { !t.user($0, isInGroup: SystemToolkit.screenSharingACLGroup) }
+            if missing.isEmpty {
+                out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .ok,
+                                desired: "Zugriff für \(state.users.joined(separator: ", "))",
+                                actual: "Zugriff für \(state.users.joined(separator: ", "))"))
+            } else {
+                out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .error,
+                                desired: "Zugriff für \(state.users.joined(separator: ", "))",
+                                actual: "kein Zugriff: \(missing.joined(separator: ", "))",
+                                hint: "Benutzer wird zur Gruppe \(SystemToolkit.screenSharingACLGroup) hinzugefügt.", canFix: true))
+            }
+        }
+
+        if let displays = t.displayCount() {
+            if displays > 0 {
+                out.append(make("vnc.display", "VNC", "Display", feature: .vnc, state: .ok,
+                                desired: "Display vorhanden", actual: "\(displays) Display(s) erkannt"))
+            } else {
+                out.append(make("vnc.display", "VNC", "Display", feature: .vnc, state: .warning,
+                                desired: "Display vorhanden", actual: "kein Display erkannt",
+                                hint: "Bei Headless-Betrieb kann die Bildschirmfreigabe schwarz bleiben; ggf. Dummy-Display verwenden."))
+            }
+        } else {
+            out.append(make("vnc.display", "VNC", "Display", feature: .vnc, state: .info,
+                            desired: "Display vorhanden", actual: "nicht prüfbar"))
+        }
+
+        if !state.features.vnc {
+            return out.map { disabledCopy($0, feature: .vnc) }
+        }
+        return out
+    }
+
+    // MARK: - WireGuard
+
+    private func wireguardChecks(
+        state: DesiredState,
+        t: SystemToolkit,
+        runtime: WireGuardRuntime?,
+        lastError: String?,
+        isRoot: Bool,
+        now: Date
+    ) -> [CheckResult] {
+        var out: [CheckResult] = []
+
+        let missing = t.tools.missingTools
+        if missing.isEmpty {
+            out.append(make("wg.tools", "WireGuard", "WireGuard-Werkzeuge", feature: .wireguard, state: .ok,
+                            desired: "wireguard-go und wg vorhanden", actual: "vorhanden in \(paths.toolsDirectory.path)"))
+        } else {
+            out.append(make("wg.tools", "WireGuard", "WireGuard-Werkzeuge", feature: .wireguard, state: .error,
+                            desired: "wireguard-go und wg vorhanden", actual: "fehlen: \(missing.joined(separator: ", "))",
+                            hint: "Paket neu installieren."))
+        }
+
+        let address = Cidr4(state.wireguard.address)
+        let addressIP = address?.ip ?? state.wireguard.address
+
+        if let runtime, address != nil {
+            let hasAddress = t.interfaceHasAddress(runtime.interface, ip: addressIP) ?? false
+            if hasAddress {
+                out.append(make("wg.interface", "WireGuard", "Tunnel-Interface", feature: .wireguard, state: .ok,
+                                desired: "\(runtime.interface) mit \(addressIP) aktiv",
+                                actual: "\(runtime.interface), \(addressIP), UDP \(runtime.listenPort)"))
+            } else {
+                out.append(make("wg.interface", "WireGuard", "Tunnel-Interface", feature: .wireguard, state: .error,
+                                desired: "\(runtime.interface) mit \(addressIP) aktiv",
+                                actual: "\(runtime.interface) ohne Adresse \(addressIP)",
+                                hint: "Tunnel wird neu aufgebaut.", canFix: true))
+            }
+        } else if !isRoot {
+            out.append(make("wg.interface", "WireGuard", "Tunnel-Interface", feature: .wireguard, state: .info,
+                            desired: "Interface aktiv", actual: "Tunnelstatus nicht verfügbar",
+                            hint: "Wird vom Hintergrunddienst geprüft (oder mit Root ausführen)."))
+        } else {
+            let hint = lastError.map { "Letzter Fehler: \($0)" } ?? "Tunnel wird gestartet."
+            out.append(make("wg.interface", "WireGuard", "Tunnel-Interface", feature: .wireguard, state: .error,
+                            desired: "Interface aktiv", actual: "Tunnel nicht aktiv",
+                            hint: hint, canFix: true))
+        }
+
+        // Config file on disk.
+        let wanted = WireGuardConfig.renderServerConf(state)
+        let configURL = paths.wireguardConfigURL
+        if let attrs = try? FileManager.default.attributesOfItem(atPath: configURL.path),
+           let data = FileManager.default.contents(atPath: configURL.path),
+           let text = String(data: data, encoding: .utf8) {
+            let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+            let owner = (attrs[.ownerAccountID] as? NSNumber)?.intValue ?? -1
+            var problems: [String] = []
+            if text != wanted { problems.append("Inhalt weicht vom Sollzustand ab") }
+            if mode & 0o077 != 0 { problems.append("Rechte zu offen (\(String(mode, radix: 8)))") }
+            if isRoot && owner != 0 { problems.append("gehört nicht root") }
+            if problems.isEmpty {
+                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .ok,
+                                desired: "\(configURL.path) (0600, root)", actual: "aktuell"))
+            } else {
+                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
+                                desired: "\(configURL.path) (0600, root)", actual: problems.joined(separator: "; "),
+                                hint: "Konfiguration wird neu geschrieben.", canFix: true))
+            }
+        } else if FileManager.default.fileExists(atPath: configURL.path) {
+            out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .info,
+                            desired: "\(configURL.path) (0600, root)", actual: "nicht lesbar ohne Root",
+                            hint: "Wird vom Hintergrunddienst geprüft."))
+        } else {
+            out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
+                            desired: "\(configURL.path) (0600, root)", actual: "Datei fehlt",
+                            hint: "Konfiguration wird geschrieben.", canFix: true))
+        }
+
+        // UDP listener.
+        let portListening = t.portListening(state.wireguard.listenPort, proto: "udp") ?? false
+        if portListening {
+            out.append(make("wg.port", "WireGuard", "UDP-Port", feature: .wireguard, state: .ok,
+                            desired: "UDP \(state.wireguard.listenPort) gebunden", actual: "UDP \(state.wireguard.listenPort) gebunden"))
+        } else {
+            out.append(make("wg.port", "WireGuard", "UDP-Port", feature: .wireguard, state: .error,
+                            desired: "UDP \(state.wireguard.listenPort) gebunden", actual: "UDP-Port nicht gebunden",
+                            hint: "Tunnel wird gestartet.", canFix: true))
+        }
+
+        // Endpoint for client profiles.
+        if state.wireguard.endpoint.isEmpty {
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .warning,
+                            desired: "öffentlicher Hostname oder IP", actual: "nicht gesetzt",
+                            hint: "In den Einstellungen eintragen; eine DynDNS-Anbindung folgt später."))
+        } else {
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .ok,
+                            desired: "öffentlicher Hostname oder IP", actual: state.wireguard.endpoint))
+        }
+
+        // Per-peer runtime.
+        for peer in state.peers {
+            let title = "Peer \(peer.name)"
+            let id = "wg.peer.\(peer.id.uuidString)"
+            guard let runtime else {
+                out.append(make(id, "WireGuard", title, feature: .wireguard, state: .info,
+                                desired: "Handshake aktuell", actual: "Tunnel nicht aktiv"))
+                continue
+            }
+            guard let live = runtime.peers.first(where: { $0.publicKey == peer.publicKey }) else {
+                out.append(make(id, "WireGuard", title, feature: .wireguard, state: .warning,
+                                desired: "Handshake aktuell", actual: "nicht in der laufenden Konfiguration",
+                                hint: "Konfiguration anwenden (Peer neu speichern oder Dienst neu starten)."))
+                continue
+            }
+            let traffic = "↓ \(formatBytes(live.rxBytes)) ↑ \(formatBytes(live.txBytes))"
+            if let handshake = live.latestHandshake {
+                let age = now.timeIntervalSince(handshake)
+                if age < 180 {
+                    out.append(make(id, "WireGuard", title, feature: .wireguard, state: .ok,
+                                    desired: "Handshake aktuell", actual: "verbunden, Handshake vor \(formatDuration(age)), \(traffic)"))
+                } else {
+                    out.append(make(id, "WireGuard", title, feature: .wireguard, state: .info,
+                                    desired: "Handshake aktuell", actual: "nicht verbunden, letzter Handshake vor \(formatDuration(age)), \(traffic)"))
+                }
+            } else {
+                out.append(make(id, "WireGuard", title, feature: .wireguard, state: .info,
+                                desired: "Handshake aktuell", actual: "noch keine Verbindung",
+                                hint: "Portfreigabe UDP \(state.wireguard.listenPort) im Router und Endpoint prüfen."))
+            }
+        }
+
+        if !state.features.wireguard {
+            return out.map { disabledCopy($0, feature: .wireguard) }
+        }
+        return out
+    }
+
+    // MARK: - macOS settings
+
+    private func macChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+        var out: [CheckResult] = []
+        let anyFeature = state.features.anyEnabled
+
+        if let values = t.pmsetValues() {
+            if let sleep = values["sleep"] {
+                if sleep == 0 {
+                    out.append(make("macos.sleep", "macOS", "Ruhezustand", state: .ok,
+                                    desired: "sleep 0 (Rechner schläft nie)", actual: "sleep 0", canFix: true))
+                } else {
+                    out.append(make("macos.sleep", "macOS", "Ruhezustand", state: .error,
+                                    desired: "sleep 0 (Rechner schläft nie)", actual: "sleep \(sleep) min",
+                                    hint: "Rechner würde einfrieren und Remote-Zugang verlieren.", canFix: true))
+                }
+            }
+            if let value = values["autorestart"] {
+                if value == 1 {
+                    out.append(make("macos.autorestart", "macOS", "Neustart nach Stromausfall", state: .ok,
+                                    desired: "autorestart 1", actual: "autorestart 1", canFix: true))
+                } else {
+                    out.append(make("macos.autorestart", "macOS", "Neustart nach Stromausfall", state: .warning,
+                                    desired: "autorestart 1", actual: "autorestart \(value)",
+                                    hint: "Nach Stromausfall startet der Mac nicht von selbst.", canFix: true))
+                }
+            }
+            if let value = values["womp"] {
+                if value == 1 {
+                    out.append(make("macos.womp", "macOS", "Wake on LAN", state: .ok,
+                                    desired: "womp 1", actual: "womp 1", canFix: true))
+                } else {
+                    out.append(make("macos.womp", "macOS", "Wake on LAN", state: .info,
+                                    desired: "womp 1", actual: "womp \(value)", canFix: true))
+                }
+            }
+        } else {
+            out.append(make("macos.sleep", "macOS", "Energieeinstellungen", state: .info,
+                            desired: "sleep 0, autorestart 1, womp 1", actual: "pmset nicht lesbar"))
+        }
+
+        if let firewall = t.firewallEnabled() {
+            if firewall {
+                out.append(make("macos.firewall", "macOS", "Firewall", state: .ok,
+                                desired: "aktiv", actual: "aktiv", canFix: true))
+            } else {
+                out.append(make("macos.firewall", "macOS", "Firewall", state: .warning,
+                                desired: "aktiv", actual: "aus",
+                                hint: "Wird beim Einrichten eingeschaltet; sshd und Bildschirmfreigabe werden zugelassen.", canFix: true))
+            }
+        } else {
+            out.append(make("macos.firewall", "macOS", "Firewall", state: .info,
+                            desired: "aktiv", actual: "nicht prüfbar"))
+        }
+
+        if let vault = t.fileVaultEnabled() {
+            if vault {
+                out.append(make("macos.filevault", "macOS", "FileVault", state: .warning,
+                                desired: "aus (für unbeaufsichtigten Neustart)", actual: "an",
+                                hint: "Nach einem Neustart ist eine lokale Anmeldung zum Entsperren nötig; Remote-Zugang startet erst danach."))
+            } else {
+                out.append(make("macos.filevault", "macOS", "FileVault", state: .ok,
+                                desired: "aus (für unbeaufsichtigten Neustart)", actual: "aus"))
+            }
+        }
+
+        if let updates = t.automaticUpdates() {
+            if updates.installMacOS && updates.critical {
+                out.append(make("macos.updates", "macOS", "Automatische Updates", state: .ok,
+                                desired: "Sicherheits- und macOS-Updates automatisch", actual: "aktiv"))
+            } else {
+                var off: [String] = []
+                if !updates.installMacOS { off.append("macOS-Updates") }
+                if !updates.critical { off.append("Sicherheitsupdates") }
+                out.append(make("macos.updates", "macOS", "Automatische Updates", state: .info,
+                                desired: "Sicherheits- und macOS-Updates automatisch",
+                                actual: "nicht aktiv: \(off.joined(separator: ", "))",
+                                hint: "Systemeinstellungen → Allgemein → Softwareupdate."))
+            }
+        } else {
+            out.append(make("macos.updates", "macOS", "Automatische Updates", state: .info,
+                            desired: "Sicherheits- und macOS-Updates automatisch", actual: "nicht konfiguriert",
+                            hint: "Systemeinstellungen → Allgemein → Softwareupdate."))
+        }
+
+        if !anyFeature {
+            out = out.map { disabledCopy($0, feature: nil) }
+        }
+        return out
+    }
+
+    // MARK: - Conflicts with other remote access installations
+
+    private func conflictChecks(
+        state: DesiredState,
+        t: SystemToolkit,
+        runtime: WireGuardRuntime?,
+        isRoot: Bool
+    ) -> [CheckResult] {
+        _ = isRoot
+        var out: [CheckResult] = []
+
+        if t.isServiceLoaded("dev.freeside.wireguard-helper") {
+            out.append(make("system.conflict.freeside-helper", "System", "Altlast: freeside-WireGuard-Helper", state: .warning,
+                            desired: "kein fremder WireGuard-Manager", actual: "freeside-Helper läuft",
+                            hint: "Der Helper gehört zu freeside und kann dasselbe Tunnelnetz verwalten. Nicht automatisch entfernt."))
+        } else {
+            out.append(make("system.conflict.freeside-helper", "System", "Altlast: freeside-WireGuard-Helper", state: .ok,
+                            desired: "kein fremder WireGuard-Manager", actual: "nicht aktiv"))
+        }
+
+        if t.isServiceLoaded("local.sshd.wireguard") {
+            out.append(make("system.conflict.sshd-wireguard", "System", "Altlast: sshd über WireGuard", state: .warning,
+                            desired: "kein zweiter sshd-Dienst", actual: "local.sshd.wireguard läuft",
+                            hint: "Eigener sshd-Dienst mit separater Konfiguration; kann mit Port 22 auf 10.77.0.1 kollidieren. Nicht automatisch entfernt."))
+        } else {
+            out.append(make("system.conflict.sshd-wireguard", "System", "Altlast: sshd über WireGuard", state: .ok,
+                            desired: "kein zweiter sshd-Dienst", actual: "nicht aktiv"))
+        }
+
+        let ourInterface = runtime?.interface
+        let foreignSockets = t.wireguardSocketInterfaces().filter { $0 != ourInterface }
+        let processCount = t.wireguardGoProcessCount() ?? 0
+        let expectedProcesses = ourInterface == nil ? 0 : 1
+        if !foreignSockets.isEmpty || processCount > expectedProcesses {
+            var parts: [String] = []
+            if !foreignSockets.isEmpty { parts.append("Sockets: \(foreignSockets.joined(separator: ", "))") }
+            if processCount > expectedProcesses { parts.append("\(processCount) wireguard-go-Prozesse") }
+            out.append(make("system.conflict.wireguard", "System", "Fremde WireGuard-Interfaces", state: .warning,
+                            desired: "nur ein WireGuard-Manager", actual: parts.joined(separator: "; "),
+                            hint: "Nur ein Prozess darf das Tunnelnetz verwalten. Fremde Interfaces werden nicht automatisch beendet."))
+        } else {
+            out.append(make("system.conflict.wireguard", "System", "Fremde WireGuard-Interfaces", state: .ok,
+                            desired: "nur ein WireGuard-Manager", actual: "keine fremden Interfaces"))
+        }
+
+        _ = state
+        return out
+    }
+}

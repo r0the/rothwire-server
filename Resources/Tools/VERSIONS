@@ -1,0 +1,7 @@
+Bundled WireGuard tools (built from upstream sources, no Homebrew at runtime):
+
+wireguard-go 0.0.20250522 (tag 0.0.20250522, commit f333402bd9cbe0f3eeb02507bd14e23d7d639280, MIT)
+  source: https://github.com/WireGuard/wireguard-go
+wireguard-tools 1.0.20250521 (tag v1.0.20250521, commit e2ecaaa739144997ccff89d6ad6ec81698ea6ced, GPL-2.0)
+  source: https://github.com/WireGuard/wireguard-tools
+  only the `wg` executable is bundled; `wg-quick` is not needed.

@@ -1,0 +1,220 @@
+import Foundation
+import RemoteAccessCore
+import SwiftUI
+
+@MainActor
+final class AppModel: ObservableObject {
+    @Published var state: DesiredState?
+    @Published var stateError: String?
+    @Published var status: StatusSnapshot?
+    @Published var saveError: String?
+
+    let paths = RemoteAccessPaths.default()
+    private var timer: Timer?
+    private var stateModDate: Date?
+
+    private var stateStore: StateStore { StateStore(paths: paths) }
+    private var statusStore: StatusStore { StatusStore(paths: paths) }
+
+    init() {
+        state = nil
+        refreshStatus()
+        loadStateFromDisk()
+        let timer = Timer(timeInterval: 1.5, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.refreshAll() }
+        }
+        RunLoop.main.add(timer, forMode: .common)
+        self.timer = timer
+    }
+
+    // MARK: - Derived state
+
+    var daemonReachable: Bool {
+        guard let status else { return false }
+        return Date().timeIntervalSince(status.generatedAt) < 20
+    }
+
+    var overallState: CheckState {
+        guard daemonReachable, let status else { return .warning }
+        return status.overallState
+    }
+
+    var menuBarSymbol: String {
+        if !daemonReachable { return "questionmark.circle" }
+        switch overallState {
+        case .error: return "exclamationmark.triangle.fill"
+        case .warning: return "exclamationmark.circle"
+        case .info, .ok, .disabled: return "checkmark.shield"
+        }
+    }
+
+    var headline: String {
+        if state == nil { return "Noch nicht eingerichtet" }
+        if !daemonReachable { return "Hintergrunddienst nicht erreichbar" }
+        guard let status else { return "Status wird geladen …" }
+        let age = max(0, Int(Date().timeIntervalSince(status.generatedAt)))
+        let base: String
+        switch status.overallState {
+        case .error: base = "\(status.errorCount) Fehler, \(status.warningCount) Warnungen"
+        case .warning: base = "\(status.warningCount) Warnungen"
+        case .info: base = "Alles eingerichtet, mit Hinweisen"
+        case .ok, .disabled: base = "Alles OK"
+        }
+        return "\(base) – zuletzt geprüft vor \(age) s"
+    }
+
+    var serverPublicKey: String {
+        guard let key = state?.wireguard.privateKey else { return "–" }
+        return WireGuardKey.publicKey(fromPrivateKey: key) ?? "–"
+    }
+
+    // MARK: - Polling
+
+    func refreshAll() {
+        refreshStatus()
+        syncExternalStateChange()
+    }
+
+    private func refreshStatus() {
+        status = statusStore.load()
+    }
+
+    private func stateModificationDate() -> Date? {
+        (try? FileManager.default.attributesOfItem(atPath: paths.stateFileURL.path))?[.modificationDate] as? Date
+    }
+
+    private func loadStateFromDisk() {
+        do {
+            state = try stateStore.load()
+            stateError = nil
+            stateModDate = stateModificationDate()
+        } catch {
+            stateError = "Zustandsdatei nicht lesbar: \(error.localizedDescription)"
+        }
+    }
+
+    private func syncExternalStateChange() {
+        guard let mod = stateModificationDate() else {
+            if state != nil {
+                state = nil
+                stateModDate = nil
+            }
+            return
+        }
+        if mod != stateModDate {
+            loadStateFromDisk()
+        }
+    }
+
+    @discardableResult
+    func save() -> Bool {
+        guard let state else { return false }
+        do {
+            try stateStore.save(state)
+            saveError = nil
+            stateModDate = stateModificationDate()
+            return true
+        } catch {
+            saveError = error.localizedDescription
+            return false
+        }
+    }
+
+    // MARK: - Actions
+
+    func setupAll() {
+        if state == nil {
+            state = DesiredState.initial(currentUser: NSUserName(), enableAll: true)
+        } else {
+            state?.features = FeatureFlags(ssh: true, vnc: true, wireguard: true)
+        }
+        if state?.users.isEmpty == true {
+            state?.users = [NSUserName()]
+        }
+        save()
+    }
+
+    func setFeature(_ feature: Feature, _ enabled: Bool) {
+        state?.features[feature] = enabled
+        save()
+    }
+
+    func binding(for feature: Feature) -> Binding<Bool> {
+        Binding(
+            get: { self.state?.features[feature] ?? false },
+            set: { self.setFeature(feature, $0) }
+        )
+    }
+
+    func featureChecks(_ feature: Feature) -> [CheckResult] {
+        guard let status, daemonReachable else { return [] }
+        return status.checks(for: feature)
+    }
+
+    func featureState(_ feature: Feature) -> CheckState {
+        guard state?.features[feature] == true else { return .disabled }
+        let checks = featureChecks(feature)
+        return checks.map(\.state).max() ?? .ok
+    }
+
+    /// Rewrites the state file so the daemon re-runs checks and repairs immediately.
+    func triggerReconcile() {
+        guard let state else { return }
+        do {
+            try stateStore.save(state)
+            saveError = nil
+            stateModDate = stateModificationDate()
+        } catch {
+            saveError = error.localizedDescription
+        }
+    }
+
+    func applySettings(users: String, endpoint: String, port: String, dns: String) -> String? {
+        guard var state else { return "Kein Zustand geladen." }
+        let parsedUsers = DesiredState.sanitizedUsers(users.split(separator: ",").map { String($0) })
+        guard !parsedUsers.isEmpty else { return "Mindestens einen gültigen Benutzernamen angeben." }
+        guard let portNumber = Int(port.trimmingCharacters(in: .whitespaces)), (1...65535).contains(portNumber) else {
+            return "Ungültiger UDP-Port (1–65535)."
+        }
+        let trimmedEndpoint = endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmedEndpoint.isEmpty && !WireGuardConfig.isValidEndpointHost(trimmedEndpoint) {
+            return "Ungültiger Endpoint: nur Hostname oder IP, ohne Port und Schema."
+        }
+        state.users = parsedUsers
+        state.wireguard.endpoint = trimmedEndpoint
+        state.wireguard.listenPort = portNumber
+        state.wireguard.dns = dns.trimmingCharacters(in: .whitespacesAndNewlines)
+        self.state = state
+        do {
+            try stateStore.save(state)
+            saveError = nil
+            stateModDate = stateModificationDate()
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func addPeer(name: String) -> String? {
+        guard var current = state else { return "Zuerst einrichten." }
+        do {
+            let peer = try current.addPeer(name: name)
+            state = current
+            guard save() else { return saveError ?? "Speichern fehlgeschlagen." }
+            _ = peer
+            return nil
+        } catch {
+            return error.localizedDescription
+        }
+    }
+
+    func removePeer(_ peer: Peer) {
+        state?.removePeer(id: peer.id)
+        save()
+    }
+
+    func clientConf(for peer: Peer) -> String {
+        guard let state else { return "" }
+        return WireGuardConfig.renderClientConf(state, peer: peer)
+    }
+}
