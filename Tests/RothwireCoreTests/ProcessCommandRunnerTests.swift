@@ -31,4 +31,35 @@ final class ProcessCommandRunnerTests: XCTestCase {
         XCTAssertEqual(result.exitCode, 124)
         XCTAssertTrue(result.stderr.contains("timeout"))
     }
+
+    func testTimeoutKillsProcessGroup() throws {
+        let base = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ra-process-group-\(UUID().uuidString)", isDirectory: true)
+        let marker = base.appendingPathComponent("fired")
+        let script = base.appendingPathComponent("spawn.sh")
+        writeFile(script, "#!/bin/sh\n( sleep 1; echo fired > \"\(marker.path)\" ) &\nsleep 5\n", mode: 0o755)
+        defer { try? FileManager.default.removeItem(at: base) }
+
+        let result = ProcessCommandRunner().run(script.path, [], input: nil, timeout: 0.2)
+        XCTAssertEqual(result.exitCode, 124)
+        usleep(1_200_000)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: marker.path))
+    }
+
+    func testLargeInputDoesNotBlockTimeout() {
+        let input = Data(repeating: 0x61, count: 4 * 1024 * 1024)
+        let start = Date()
+        let result = ProcessCommandRunner().run(
+            "/bin/sh", ["-c", "sleep 5"], input: input, timeout: 0.2
+        )
+        XCTAssertEqual(result.exitCode, 124)
+        XCTAssertLessThan(Date().timeIntervalSince(start), 2.0)
+    }
+
+    func testOutputIsLimited() {
+        let result = ProcessCommandRunner().run(
+            "/bin/sh", ["-c", "yes x | head -c 2097152"], input: nil, timeout: 3
+        )
+        XCTAssertLessThanOrEqual(result.stdout.utf8.count, 1_048_576)
+    }
 }

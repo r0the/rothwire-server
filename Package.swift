@@ -14,7 +14,12 @@ let package = Package(
     ],
     targets: [
         .target(
+            name: "RothwireProcess",
+            path: "Sources/RothwireProcess"
+        ),
+        .target(
             name: "RothwireCore",
+            dependencies: ["RothwireProcess"],
             path: "Sources/RothwireCore"
         ),
         .executableTarget(
