@@ -39,6 +39,11 @@ public extension CommandRunning {
 }
 
 /// Runs a short-lived process, captures stdout/stderr and enforces a timeout.
+///
+/// Output is redirected to private temporary files instead of pipes. Pipes
+/// bridge between Foundation's `Process` and concurrent readers proved
+/// unreliable in release builds (empty stdout for fast commands); regular
+/// files keep the result deterministic and also avoid pipe buffer deadlocks.
 public struct ProcessCommandRunner: CommandRunning {
     public init() {}
 
@@ -51,42 +56,51 @@ public struct ProcessCommandRunner: CommandRunning {
         guard FileManager.default.isExecutableFile(atPath: executable) else {
             return CommandResult(exitCode: 127, stderr: "not found: \(executable)")
         }
+        let fm = FileManager.default
+        let id = UUID().uuidString
+        let tmpDir = fm.temporaryDirectory
+        let outURL = tmpDir.appendingPathComponent("ra-cmd-\(id).out")
+        let errURL = tmpDir.appendingPathComponent("ra-cmd-\(id).err")
+        let attributes: [FileAttributeKey: Any] = [.posixPermissions: 0o600]
+        guard fm.createFile(atPath: outURL.path, contents: nil, attributes: attributes),
+              fm.createFile(atPath: errURL.path, contents: nil, attributes: attributes),
+              let outHandle = try? FileHandle(forWritingTo: outURL),
+              let errHandle = try? FileHandle(forWritingTo: errURL) else {
+            try? fm.removeItem(at: outURL)
+            try? fm.removeItem(at: errURL)
+            return CommandResult(exitCode: 126, stderr: "could not create output files for \(executable)")
+        }
+        defer {
+            try? fm.removeItem(at: outURL)
+            try? fm.removeItem(at: errURL)
+        }
+
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        process.standardOutput = outHandle
+        process.standardError = errHandle
 
-        let outPipe = Pipe()
-        let errPipe = Pipe()
-        let inPipe = Pipe()
-        process.standardOutput = outPipe
-        process.standardError = errPipe
-        process.standardInput = inPipe
+        var inputPipe: Pipe?
+        if input != nil {
+            let pipe = Pipe()
+            process.standardInput = pipe
+            inputPipe = pipe
+        } else {
+            process.standardInput = FileHandle.nullDevice
+        }
 
         do {
             try process.run()
         } catch {
+            try? outHandle.close()
+            try? errHandle.close()
             return CommandResult(exitCode: 126, stderr: "launch failed: \(error.localizedDescription)")
         }
 
-        // Write stdin and close it so the child sees EOF.
-        if let input {
-            inPipe.fileHandleForWriting.write(input)
-        }
-        try? inPipe.fileHandleForWriting.close()
-
-        let group = DispatchGroup()
-        let collect = Collect()
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            let data = outPipe.fileHandleForReading.readDataToEndOfFile()
-            collect.setStdout(data)
-            group.leave()
-        }
-        group.enter()
-        DispatchQueue.global(qos: .utility).async {
-            let data = errPipe.fileHandleForReading.readDataToEndOfFile()
-            collect.setStderr(data)
-            group.leave()
+        if let input, let inputPipe {
+            inputPipe.fileHandleForWriting.write(input)
+            try? inputPipe.fileHandleForWriting.close()
         }
 
         let deadline = Date().addingTimeInterval(max(0.1, timeout))
@@ -106,43 +120,17 @@ public struct ProcessCommandRunner: CommandRunning {
             }
         }
         process.waitUntilExit()
-        group.wait()
+        try? outHandle.close()
+        try? errHandle.close()
 
-        let stdout = String(decoding: collect.stdout, as: UTF8.self)
-        let stderr = String(decoding: collect.stderr, as: UTF8.self)
+        let stdoutData = (try? Data(contentsOf: outURL)) ?? Data()
+        let stderrData = (try? Data(contentsOf: errURL)) ?? Data()
+        let stdout = String(decoding: stdoutData, as: UTF8.self)
+        let stderr = String(decoding: stderrData, as: UTF8.self)
+
         if timedOut {
             return CommandResult(exitCode: 124, stdout: stdout, stderr: "timeout after \(Int(timeout))s\n" + stderr)
         }
         return CommandResult(exitCode: process.terminationStatus, stdout: stdout, stderr: stderr)
-    }
-}
-
-private final class Collect: @unchecked Sendable {
-    private let lock = NSLock()
-    private var stdoutData = Data()
-    private var stderrData = Data()
-
-    func setStdout(_ data: Data) {
-        lock.lock()
-        stdoutData = data
-        lock.unlock()
-    }
-
-    func setStderr(_ data: Data) {
-        lock.lock()
-        stderrData = data
-        lock.unlock()
-    }
-
-    var stdout: Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return stdoutData
-    }
-
-    var stderr: Data {
-        lock.lock()
-        defer { lock.unlock() }
-        return stderrData
     }
 }

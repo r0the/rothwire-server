@@ -11,7 +11,7 @@ final class ReconcilerTests: XCTestCase {
         runner.stubOutput("/bin/launchctl", ["print-disabled", "system"], "\"com.openssh.sshd\" => disabled\n")
         runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
                           "passwordauthentication no\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers alice bob\n")
-        runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "tcp4 0 0 *.22 *.* LISTEN\n")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nsshd 1 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\n")
         runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 0\n womp 1\n autorestart 1\n")
         runner.stubOutput("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], "Firewall is enabled. (State = 1)\n")
 
@@ -33,7 +33,7 @@ final class ReconcilerTests: XCTestCase {
                            "\"com.apple.screensharing\" => disabled\n\"com.openssh.sshd\" => enabled\n")
         runner2.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
                            "passwordauthentication no\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers alice bob\n")
-        runner2.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "tcp4 0 0 *.22 *.* LISTEN\n")
+        runner2.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nsshd 1 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\n")
         runner2.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 0\n womp 1\n autorestart 1\n")
         runner2.stubOutput("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], "Firewall is enabled. (State = 1)\n")
         let second = reconciler.reconcile(state: state, runner: runner2)
@@ -47,7 +47,7 @@ final class ReconcilerTests: XCTestCase {
         let state = makeTestState(features: FeatureFlags(ssh: true), users: ["alice"])
         let runner = FakeCommandRunner()
         runner.stubOutput("/bin/launchctl", ["print-disabled", "system"], "\"com.openssh.sshd\" => enabled\n")
-        runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "tcp4 0 0 *.22 *.* LISTEN\n")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nsshd 1 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\n")
         runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
                           "passwordauthentication yes\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers alice\n")
         runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 0\n womp 1\n autorestart 1\n")
@@ -71,7 +71,7 @@ final class ReconcilerTests: XCTestCase {
                           "\"com.openssh.sshd\" => enabled\n\"com.apple.screensharing\" => enabled\n")
         runner.stub("/bin/launchctl", result: CommandResult(exitCode: 0))
         runner.stub("/usr/sbin/systemsetup", result: CommandResult(exitCode: 0))
-        runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "")
         runner.stub("/usr/bin/pgrep", result: CommandResult(exitCode: 1))
 
         let outcome = Reconciler(paths: paths).reconcile(state: state, runner: runner)
@@ -94,7 +94,7 @@ final class ReconcilerTests: XCTestCase {
         runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
                           "\"com.openssh.sshd\" => disabled\n\"com.apple.screensharing\" => enabled\n")
         runner.stub("/usr/bin/pgrep", ["-x", "screensharingd"], result: CommandResult(exitCode: 0))
-        runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "tcp4 0 0 *.5900 *.* LISTEN\n")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nlaunchd 1 root 6u IPv6 0x2 0t0 TCP *:5900 (LISTEN)\n")
         runner.stub("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "RecordName"],
                     result: CommandResult(exitCode: 0, stdout: "RecordName: com.apple.access_screensharing\n"))
         runner.stubOutput("/usr/bin/id", ["-Gn", "alice"], "staff\n")
@@ -125,7 +125,7 @@ final class ReconcilerTests: XCTestCase {
         runner.stub("/bin/launchctl", result: CommandResult(exitCode: 0))
         runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
                           "passwordauthentication no\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers alice\n")
-        runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "")
         runner.stub("/usr/sbin/systemsetup", result: CommandResult(exitCode: 1, stderr: "needs Full Disk Access"))
         runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 0\n womp 1\n autorestart 1\n")
         runner.stubOutput("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], "Firewall is enabled. (State = 1)\n")

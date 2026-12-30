@@ -54,22 +54,26 @@ public struct SystemToolkit: Sendable {
         runner.run("/usr/bin/pgrep", ["-x", name], timeout: 3).ok
     }
 
-    /// Local TCP/UDP ports in LISTEN/registered state from `netstat`.
+    /// Local TCP/UDP ports from `lsof`. `netstat` is not used: on recent macOS
+    /// its inet section can be missing entirely when started from an
+    /// ad-hoc-signed binary, and `netstat -p tcp` returns nothing. `lsof` is
+    /// reliable for root; unprivileged callers only see their own sockets
+    /// (checks fall back to a TCP connect probe for 22 and 5900).
     public func listeningPorts(proto: String) -> Set<Int>? {
-        let r = runner.run("/usr/sbin/netstat", ["-an", "-p", proto], timeout: 5)
+        let args = proto == "tcp" ? ["-nP", "-iTCP", "-sTCP:LISTEN"] : ["-nP", "-iUDP"]
+        let r = runner.run("/usr/sbin/lsof", args, timeout: 5)
         guard r.ok else { return nil }
         var ports = Set<Int>()
-        for line in r.stdout.split(separator: "\n") {
+        for line in r.stdout.split(separator: "\n").dropFirst() {
             let cols = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
-            guard cols.count >= 4 else { continue }
+            guard let typeIndex = cols.firstIndex(where: { $0 == "TCP" || $0 == "UDP" }),
+                  typeIndex + 1 < cols.count else { continue }
+            let name = cols[typeIndex + 1]
             if proto == "tcp" {
-                guard cols.last == "LISTEN" else { continue }
-            } else {
-                guard cols[0].hasPrefix("udp") else { continue }
+                guard cols[(typeIndex + 1)...].contains("(LISTEN)") else { continue }
             }
-            let local = cols[3]
-            guard let dot = local.lastIndex(of: ".") else { continue }
-            if let port = Int(local[local.index(after: dot)...]) {
+            guard !name.contains("->"), let colon = name.lastIndex(of: ":") else { continue }
+            if let port = Int(name[name.index(after: colon)...]) {
                 ports.insert(port)
             }
         }
@@ -79,6 +83,13 @@ public struct SystemToolkit: Sendable {
     public func portListening(_ port: Int, proto: String = "tcp") -> Bool? {
         guard let ports = listeningPorts(proto: proto) else { return nil }
         return ports.contains(port)
+    }
+
+    /// TCP connect probe against a local address (via `nc -z`). Used only as a
+    /// fallback for unprivileged checks, where `lsof` cannot see root-owned
+    /// sockets (sshd, launchd's Screen Sharing listener).
+    public func tcpConnectProbe(_ port: Int, host: String = "127.0.0.1") -> Bool {
+        runner.run("/usr/bin/nc", ["-z", "-G", "1", host, String(port)], timeout: 3).ok
     }
 
     // MARK: - SSH

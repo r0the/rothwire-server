@@ -21,8 +21,8 @@ public struct CheckEvaluator: Sendable {
     ) -> [CheckResult] {
         let toolkit = SystemToolkit(runner: runner, paths: paths, tools: tools)
         var results: [CheckResult] = []
-        results += sshChecks(state: state, t: toolkit)
-        results += vncChecks(state: state, t: toolkit)
+        results += sshChecks(state: state, t: toolkit, isRoot: isRoot)
+        results += vncChecks(state: state, t: toolkit, isRoot: isRoot)
         results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, isRoot: isRoot, now: now)
         results += macChecks(state: state, t: toolkit)
         results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
@@ -67,7 +67,7 @@ public struct CheckEvaluator: Sendable {
 
     // MARK: - SSH
 
-    private func sshChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+    private func sshChecks(state: DesiredState, t: SystemToolkit, isRoot: Bool) -> [CheckResult] {
         var out: [CheckResult] = []
         let users = state.users
         let wanted = SystemToolkit.renderSSHDDropIn(users: users)
@@ -109,10 +109,13 @@ public struct CheckEvaluator: Sendable {
         // Effective sshd configuration.
         let effective = t.sshdEffectiveConfig()
         if !effective.ok {
-            out.append(make("ssh.effective", "SSH", "Effektive sshd-Konfiguration", feature: .ssh, state: .error,
+            let failure = effective.error ?? "unbekannter Fehler"
+            let unprivileged = !isRoot && failure.contains("no hostkeys")
+            out.append(make("ssh.effective", "SSH", "Effektive sshd-Konfiguration", feature: .ssh,
+                            state: unprivileged ? .info : .error,
                             desired: "Key-only-Anmeldung, AllowUsers \(users.joined(separator: " "))",
-                            actual: "sshd -T fehlgeschlagen: \(effective.error ?? "unbekannter Fehler")",
-                            hint: "Konfiguration mit „sshd -t“ prüfen."))
+                            actual: unprivileged ? "nicht prüfbar ohne Root (sshd -T benötigt Zugriff auf die Hostkeys)" : "sshd -T fehlgeschlagen: \(failure)",
+                            hint: unprivileged ? "Wird vom Hintergrunddienst geprüft." : "Konfiguration mit „sshd -t“ prüfen."))
         } else {
             let v = effective.values
             let wrong = SystemToolkit.sshdMismatches(values: v, users: users)
@@ -132,7 +135,7 @@ public struct CheckEvaluator: Sendable {
 
         // Service and listener.
         let serviceDisabled = t.isServiceDisabled("com.openssh.sshd")
-        let listening = t.portListening(22) ?? false
+        let listening = (t.portListening(22) ?? false) || (!isRoot && t.tcpConnectProbe(22))
         if serviceDisabled {
             out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
                             desired: "aktiv, Port 22 lauscht", actual: "Dienst ist deaktiviert",
@@ -174,16 +177,6 @@ public struct CheckEvaluator: Sendable {
         let sshDir = home + "/.ssh"
         let keysPath = sshDir + "/authorized_keys"
         let fm = FileManager.default
-        guard fm.fileExists(atPath: sshDir) else {
-            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
-                        actual: "Kein ~/.ssh-Verzeichnis",
-                        hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
-        }
-        guard fm.fileExists(atPath: keysPath) else {
-            return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
-                        actual: "Keine authorized_keys",
-                        hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
-        }
         do {
             let dirAttrs = try fm.attributesOfItem(atPath: sshDir)
             let keyAttrs = try fm.attributesOfItem(atPath: keysPath)
@@ -211,11 +204,23 @@ public struct CheckEvaluator: Sendable {
                         actual: problems.joined(separator: "; "),
                         hint: "chmod 700 ~/.ssh; chmod 600 ~/.ssh/authorized_keys")
         } catch {
-            let ns = error as NSError
-            if ns.domain == NSPOSIXErrorDomain && (ns.code == Int(EACCES) || ns.code == Int(EPERM)) {
+            // A foreign home directory that is not readable for us (e.g. mode 700
+            // without ACL) must not be reported as "no keys" in unprivileged mode.
+            let homeErr = pathErrno(home)
+            if homeErr == EACCES || homeErr == EPERM || pathErrno(sshDir) == EACCES || pathErrno(keysPath) == EACCES {
                 return make(id, "SSH", title, feature: .ssh, state: .info, desired: desired,
                             actual: "nicht lesbar ohne Root",
                             hint: "Wird vom Hintergrunddienst geprüft.")
+            }
+            if homeErr == ENOENT || pathErrno(sshDir) == ENOENT {
+                return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                            actual: "Kein ~/.ssh-Verzeichnis",
+                            hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
+            }
+            if pathErrno(keysPath) == ENOENT {
+                return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
+                            actual: "Keine authorized_keys",
+                            hint: "Öffentlichen Schlüssel in \(keysPath) hinterlegen.")
             }
             return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
                         actual: "nicht prüfbar: \(error.localizedDescription)")
@@ -224,7 +229,7 @@ public struct CheckEvaluator: Sendable {
 
     // MARK: - VNC
 
-    private func vncChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
+    private func vncChecks(state: DesiredState, t: SystemToolkit, isRoot: Bool) -> [CheckResult] {
         var out: [CheckResult] = []
 
         // The launchd job is socket-activated (launchd listens on 5900 itself),
@@ -239,7 +244,7 @@ public struct CheckEvaluator: Sendable {
                             desired: "Dienst aktiviert", actual: "Dienst aktiviert (launchd)"))
         }
 
-        let listening = t.portListening(5900) ?? false
+        let listening = (t.portListening(5900) ?? false) || (!isRoot && t.tcpConnectProbe(5900))
         if listening {
             out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .ok,
                             desired: "Port 5900 lauscht", actual: "Port 5900 lauscht"))
@@ -339,31 +344,48 @@ public struct CheckEvaluator: Sendable {
         // Config file on disk.
         let wanted = WireGuardConfig.renderServerConf(state)
         let configURL = paths.wireguardConfigURL
-        if let attrs = try? FileManager.default.attributesOfItem(atPath: configURL.path),
-           let data = FileManager.default.contents(atPath: configURL.path),
-           let text = String(data: data, encoding: .utf8) {
-            let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
-            let owner = (attrs[.ownerAccountID] as? NSNumber)?.intValue ?? -1
-            var problems: [String] = []
-            if text != wanted { problems.append("Inhalt weicht vom Sollzustand ab") }
-            if mode & 0o077 != 0 { problems.append("Rechte zu offen (\(String(mode, radix: 8)))") }
-            if isRoot && owner != 0 { problems.append("gehört nicht root") }
-            if problems.isEmpty {
-                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .ok,
-                                desired: "\(configURL.path) (0600, root)", actual: "aktuell"))
+        let desiredConfig = "\(configURL.path) (0600, root)"
+        do {
+            let attrs = try FileManager.default.attributesOfItem(atPath: configURL.path)
+            let data = try Data(contentsOf: configURL)
+            if let text = String(data: data, encoding: .utf8) {
+                let mode = (attrs[.posixPermissions] as? NSNumber)?.intValue ?? 0
+                let owner = (attrs[.ownerAccountID] as? NSNumber)?.intValue ?? -1
+                var problems: [String] = []
+                if text != wanted { problems.append("Inhalt weicht vom Sollzustand ab") }
+                if mode & 0o077 != 0 { problems.append("Rechte zu offen (\(String(mode, radix: 8)))") }
+                if isRoot && owner != 0 { problems.append("gehört nicht root") }
+                if problems.isEmpty {
+                    out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .ok,
+                                    desired: desiredConfig, actual: "aktuell"))
+                } else {
+                    out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
+                                    desired: desiredConfig, actual: problems.joined(separator: "; "),
+                                    hint: "Konfiguration wird neu geschrieben.", canFix: true))
+                }
             } else {
                 out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
-                                desired: "\(configURL.path) (0600, root)", actual: problems.joined(separator: "; "),
+                                desired: desiredConfig, actual: "nicht lesbar als Text",
                                 hint: "Konfiguration wird neu geschrieben.", canFix: true))
             }
-        } else if FileManager.default.fileExists(atPath: configURL.path) {
-            out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .info,
-                            desired: "\(configURL.path) (0600, root)", actual: "nicht lesbar ohne Root",
-                            hint: "Wird vom Hintergrunddienst geprüft."))
-        } else {
-            out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
-                            desired: "\(configURL.path) (0600, root)", actual: "Datei fehlt",
-                            hint: "Konfiguration wird geschrieben.", canFix: true))
+        } catch {
+            let err = pathErrno(configURL.path)
+            if (err == EACCES || err == EPERM) && !isRoot {
+                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .info,
+                                desired: desiredConfig, actual: "nicht lesbar ohne Root",
+                                hint: "Wird vom Hintergrunddienst geprüft."))
+            } else if err == ENOENT {
+                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
+                                desired: desiredConfig, actual: "Datei fehlt",
+                                hint: "Konfiguration wird geschrieben.", canFix: true))
+            } else if (err == EACCES || err == EPERM) && isRoot {
+                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
+                                desired: desiredConfig, actual: "nicht lesbar (Rechte auf \(configURL.deletingLastPathComponent().path) prüfen)",
+                                hint: "Konfiguration wird neu geschrieben.", canFix: true))
+            } else {
+                out.append(make("wg.config", "WireGuard", "Tunnel-Konfiguration", feature: .wireguard, state: .error,
+                                desired: desiredConfig, actual: "nicht prüfbar: \(error.localizedDescription)"))
+            }
         }
 
         // UDP listener.
@@ -371,6 +393,10 @@ public struct CheckEvaluator: Sendable {
         if portListening {
             out.append(make("wg.port", "WireGuard", "UDP-Port", feature: .wireguard, state: .ok,
                             desired: "UDP \(state.wireguard.listenPort) gebunden", actual: "UDP \(state.wireguard.listenPort) gebunden"))
+        } else if !isRoot && runtime == nil {
+            out.append(make("wg.port", "WireGuard", "UDP-Port", feature: .wireguard, state: .info,
+                            desired: "UDP \(state.wireguard.listenPort) gebunden", actual: "nicht prüfbar ohne Root",
+                            hint: "Wird vom Hintergrunddienst geprüft."))
         } else {
             out.append(make("wg.port", "WireGuard", "UDP-Port", feature: .wireguard, state: .error,
                             desired: "UDP \(state.wireguard.listenPort) gebunden", actual: "UDP-Port nicht gebunden",
@@ -564,4 +590,11 @@ public struct CheckEvaluator: Sendable {
         _ = state
         return out
     }
+}
+
+/// POSIX errno for a path (0 when it can be stat'ed). Used to tell permission
+/// problems apart from a missing file, which NSError bridges ambiguously.
+private func pathErrno(_ path: String) -> Int32 {
+    var info = stat()
+    return stat(path, &info) == 0 ? 0 : errno
 }

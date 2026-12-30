@@ -52,9 +52,12 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
         exec == "/bin/launchctl" && args == ["print", "system/local.sshd.wireguard"]
     }, result: CommandResult(exitCode: 113, stderr: "Could not find service"))
 
-    runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"],
-                      "tcp4 0 0 *.22 *.* LISTEN\ntcp6 0 0 *.22 *.* LISTEN\ntcp4 0 0 *.5900 *.* LISTEN\ntcp6 0 0 *.5900 *.* LISTEN\n")
-    runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "udp"], "udp4 0 0 *.51820 *.*\n")
+    let lsofHeader = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
+    runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                      lsofHeader + "sshd 100 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\nlaunchd 1 root 6u IPv6 0x2 0t0 TCP *:5900 (LISTEN)\n")
+    runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iUDP"],
+                      lsofHeader + "wireguard-go 200 root 7u IPv4 0x3 0t0 UDP *:51820\n")
+    runner.stub("/usr/bin/nc", result: CommandResult(exitCode: 1))
     runner.stub("/usr/bin/pgrep", result: CommandResult(exitCode: 1))
     runner.stub("/usr/bin/pgrep", ["-x", "screensharingd"], result: CommandResult(exitCode: 0, stdout: "123\n"))
     runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
@@ -117,7 +120,8 @@ final class CheckEvaluatorTests: XCTestCase {
         let runner = system.runner
         runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", system.paths.sshMainConfigURL.path],
                           "passwordauthentication yes\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin yes\nallowusers alice\n")
-        runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "tcp"], "tcp4 0 0 *.5900 *.* LISTEN\n")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                          "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nlaunchd 1 root 6u IPv6 0x2 0t0 TCP *:5900 (LISTEN)\n")
         runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
                           "\"com.apple.screensharing\" => enabled\n\"com.openssh.sshd\" => disabled\n")
         runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 1\n womp 0\n autorestart 0\n")
@@ -155,7 +159,8 @@ final class CheckEvaluatorTests: XCTestCase {
 
     func testWireGuardTunnelDown() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags(wireguard: true)))
-        system.runner.stubOutput("/usr/sbin/netstat", ["-an", "-p", "udp"], "udp4 0 0 *.5353 *.*\n")
+        system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iUDP"],
+                                 "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nmdns 1 root 5u IPv4 0x1 0t0 UDP *:5353\n")
         let evaluator = CheckEvaluator(paths: system.paths)
         let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: nil,
                                          wireguardLastError: "ifconfig fehlgeschlagen", isRoot: true)
