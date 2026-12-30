@@ -9,13 +9,23 @@ USER_HOME="/Users/$USER_NAME"
 STATE_DIR="/Library/Application Support/Rothwire Server/state"
 LEGACY_STATE_DIR="$USER_HOME/Library/Application Support/Rothwire Server"
 STATUS_DIR="/Library/Application Support/Rothwire Server"
+BACKUP_DIR="$STATUS_DIR/backups"
 CLI="/Applications/Rothwire Server.app/Contents/MacOS/rothwire-server"
 LABEL="dev.r0the.rothwire.serverd"
+DOMAIN="system/$LABEL"
+
+fail() {
+    printf 'rothwire postinstall: %s\n' "$1" >&2
+    exit 1
+}
 
 if ! id -u "$USER_NAME" >/dev/null 2>&1; then
-    printf 'rothwire postinstall: API owner does not exist: %s\n' "$USER_NAME" >&2
-    exit 1
+    fail "API owner does not exist: $USER_NAME"
 fi
+
+mkdir -p "$BACKUP_DIR" || fail "could not create backup directory"
+chown root:wheel "$BACKUP_DIR" || fail "could not set backup owner"
+chmod 700 "$BACKUP_DIR" || fail "could not set backup permissions"
 
 # --- Migrate a previous "Remote Access" installation (<= 0.1.6) ---
 OLD_PLIST=""
@@ -27,39 +37,10 @@ for candidate in /Library/LaunchDaemons/*remote-accessd.plist; do
 done
 OLD_STATE_DIR="$USER_HOME/Library/Application Support/RemoteAccess"
 OLD_STATUS_DIR="/Library/Application Support/RemoteAccess"
+MIGRATE_OLD=false
 if [ -n "$OLD_PLIST" ] || [ -d "/Applications/RemoteAccess.app" ] || [ -d "$OLD_STATE_DIR" ]; then
-    if [ -n "$OLD_PLIST" ]; then
-        launchctl bootout system "$OLD_PLIST" >/dev/null 2>&1 || true
-    fi
-    sleep 1
-    # In case the old daemon did not stop its wireguard-go child.
-    pkill -f "/Library/PrivilegedHelperTools/remote-access/tools/wireguard-go" >/dev/null 2>&1 || true
-    sleep 1
-    [ -n "$OLD_PLIST" ] && rm -f "$OLD_PLIST"
-    rm -rf "/Applications/RemoteAccess.app"
-    rm -f /usr/local/bin/remote-access
-    rm -f /etc/ssh/sshd_config.d/300-remote-access.conf
-    rm -rf "/Library/PrivilegedHelperTools/remote-access"
-    rm -rf "$OLD_STATUS_DIR"
-    if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$OLD_STATE_DIR/state.json" ]; then
-        mkdir -p "$STATE_DIR"
-        cp "$OLD_STATE_DIR/state.json" "$STATE_DIR/state.json"
-    fi
+    MIGRATE_OLD=true
 fi
-
-# Legacy-Rothwire-State als Migrations- und Rollback-Quelle behalten.
-if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$LEGACY_STATE_DIR/state.json" ]; then
-    mkdir -p "$STATE_DIR"
-    cp "$LEGACY_STATE_DIR/state.json" "$STATE_DIR/state.json"
-fi
-
-# Neuen Dienst laden (alte Instanz zuerst entladen und deren Ende abwarten,
-# sonst schlägt bootstrap während des laufenden Teardowns fehl).
-DOMAIN="system/$LABEL"
-
-# launchd akzeptiert nur Plists, die nicht von Gruppe/Anderen beschreibbar sind.
-chown root:wheel "$PLIST" >/dev/null 2>&1 || true
-chmod 644 "$PLIST" >/dev/null 2>&1 || true
 
 stop_service() {
     launchctl bootout "$DOMAIN" >/dev/null 2>&1 || true
@@ -68,14 +49,15 @@ stop_service() {
     while launchctl print "$DOMAIN" >/dev/null 2>&1; do
         i=$((i + 1))
         if [ "$i" -ge 20 ]; then
-            break
+            return 1
         fi
         sleep 1
     done
+    return 0
 }
 
 start_service() {
-    launchctl enable "$DOMAIN" >/dev/null 2>&1 || true
+    launchctl enable "$DOMAIN" >/dev/null 2>&1 || return 1
     i=0
     err=""
     while [ "$i" -lt 10 ]; do
@@ -91,21 +73,57 @@ start_service() {
         sleep 1
     done
     printf 'rothwire postinstall: launchctl bootstrap failed: %s\n' "$err" >&2
-    launchctl kickstart -k "$DOMAIN" >/dev/null 2>&1 || true
+    return 1
 }
 
-stop_service
-start_service
+# Stop the old daemon before copying or removing anything.
+stop_service || fail "old daemon did not stop"
 
-# Put the CLI on PATH.
-mkdir -p /usr/local/bin >/dev/null 2>&1 || true
-if [ -d /usr/local/bin ]; then
-    ln -sf "$CLI" /usr/local/bin/rothwire-server >/dev/null 2>&1 || true
+# Preserve rollback sources before changing the installation. Never follow a
+# symlink in a user-writable legacy state path.
+if [ -n "$OLD_PLIST" ]; then
+    [ -L "$OLD_PLIST" ] && fail "legacy launchd plist is a symlink"
+    cp "$OLD_PLIST" "$BACKUP_DIR/remote-accessd.plist" || fail "could not back up legacy plist"
+fi
+if [ -f "$OLD_STATE_DIR/state.json" ]; then
+    [ -L "$OLD_STATE_DIR/state.json" ] && fail "legacy state is a symlink"
+    cp "$OLD_STATE_DIR/state.json" "$BACKUP_DIR/remote-access-state.json" || fail "could not back up legacy state"
+fi
+if [ -f "$LEGACY_STATE_DIR/state.json" ]; then
+    [ -L "$LEGACY_STATE_DIR/state.json" ] && fail "Rothwire legacy state is a symlink"
+    cp "$LEGACY_STATE_DIR/state.json" "$BACKUP_DIR/legacy-state.json" || fail "could not back up Rothwire state"
+fi
+chown -R root:wheel "$BACKUP_DIR" || fail "could not secure backups"
+find "$BACKUP_DIR" -type f -exec chmod 600 {} + || fail "could not secure backup files"
+
+# Migrate state without deleting the source. Existing new state always wins.
+if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$OLD_STATE_DIR/state.json" ]; then
+    mkdir -p "$STATE_DIR" || fail "could not create state directory"
+    cp "$OLD_STATE_DIR/state.json" "$STATE_DIR/state.json" || fail "could not migrate legacy state"
+fi
+if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$LEGACY_STATE_DIR/state.json" ]; then
+    mkdir -p "$STATE_DIR" || fail "could not create state directory"
+    cp "$LEGACY_STATE_DIR/state.json" "$STATE_DIR/state.json" || fail "could not migrate Rothwire state"
 fi
 
-# First-time setup through the daemon API. The API owner is the target user;
-# the authoritative state itself remains root-owned.
-if [ ! -f "$STATE_DIR/state.json" ] && [ -x "$CLI" ]; then
+# The authoritative state is root-owned; never chown it to the login user.
+if [ -d "$STATE_DIR" ]; then
+    chown -R root:wheel "$STATE_DIR" || fail "could not set state owner"
+    chmod 700 "$STATE_DIR" || fail "could not set state directory permissions"
+    find "$STATE_DIR" -type f -exec chmod 600 {} + || fail "could not set state file permissions"
+fi
+
+# launchd accepts only plists that are not group/other writable.
+chown root:wheel "$PLIST" || fail "could not set launchd plist owner"
+chmod 644 "$PLIST" || fail "could not set launchd plist permissions"
+start_service || fail "new daemon could not be started"
+
+# Verify the migrated state through the API before removing the old installation.
+if [ -f "$STATE_DIR/state.json" ]; then
+    /usr/bin/sudo -u "$USER_NAME" "$CLI" peer list >/dev/null 2>&1 \
+        || fail "migrated state could not be loaded through the daemon API"
+else
+    # First-time setup through the daemon API, with a bounded readiness wait.
     i=0
     initialized=false
     while [ "$i" -lt 10 ]; do
@@ -116,22 +134,29 @@ if [ ! -f "$STATE_DIR/state.json" ] && [ -x "$CLI" ]; then
         i=$((i + 1))
         sleep 1
     done
-    if [ "$initialized" != true ]; then
-        printf 'rothwire postinstall: initial state could not be created through the daemon API\n' >&2
-        exit 1
-    fi
+    [ "$initialized" = true ] || fail "initial state could not be created through the daemon API"
 fi
 
-# The authoritative state is root-owned; never chown it to the login user.
-if [ -d "$STATE_DIR" ]; then
-    chown -R root:wheel "$STATE_DIR" >/dev/null 2>&1 || true
-    chmod 700 "$STATE_DIR" >/dev/null 2>&1 || true
-    find "$STATE_DIR" -type f -exec chmod 600 {} + >/dev/null 2>&1 || true
+# Put the CLI on PATH.
+mkdir -p /usr/local/bin >/dev/null 2>&1 || true
+if [ -d /usr/local/bin ]; then
+    ln -sf "$CLI" /usr/local/bin/rothwire-server >/dev/null 2>&1 || true
+fi
+
+# Only now remove the old Remote Access payload. State and plist backups remain
+# available for a manual rollback.
+if [ "$MIGRATE_OLD" = true ]; then
+    [ -n "$OLD_PLIST" ] && rm -f "$OLD_PLIST"
+    rm -rf "/Applications/RemoteAccess.app"
+    rm -f /usr/local/bin/remote-access
+    rm -f /etc/ssh/sshd_config.d/300-remote-access.conf
+    rm -rf "/Library/PrivilegedHelperTools/remote-access"
+    rm -rf "$OLD_STATUS_DIR"
 fi
 
 # The status snapshot remains readable without containing secrets.
-mkdir -p "$STATUS_DIR"
-chown root:wheel "$STATUS_DIR" >/dev/null 2>&1 || true
-chmod 755 "$STATUS_DIR" >/dev/null 2>&1 || true
+mkdir -p "$STATUS_DIR" || fail "could not create status directory"
+chown root:wheel "$STATUS_DIR" || fail "could not set status owner"
+chmod 755 "$STATUS_DIR" || fail "could not set status permissions"
 
 exit 0
