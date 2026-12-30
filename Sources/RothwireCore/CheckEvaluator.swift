@@ -137,20 +137,39 @@ public struct CheckEvaluator: Sendable {
             }
         }
 
-        // Service and listener.
+        // Service and listener. When SSH is disabled, the desired state is
+        // the inverse: the service must be disabled and port 22 must be closed.
         let serviceDisabled = t.isServiceDisabled("com.openssh.sshd")
         let listening = (t.portListening(22) ?? false) || (!isRoot && t.tcpConnectProbe(22))
-        if serviceDisabled {
-            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
-                            desired: "aktiv, Port 22 lauscht", actual: "Dienst ist deaktiviert",
-                            hint: "Remote Login wird aktiviert.", canFix: true))
-        } else if !listening {
-            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
-                            desired: "aktiv, Port 22 lauscht", actual: "aktiviert, aber Port 22 lauscht nicht",
-                            hint: "Dienst wird gestartet.", canFix: true))
+        if state.features.ssh {
+            if serviceDisabled {
+                out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
+                                desired: "aktiv, Port 22 lauscht", actual: "Dienst ist deaktiviert",
+                                hint: "Remote Login wird aktiviert.", canFix: true))
+            } else if !listening {
+                out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .error,
+                                desired: "aktiv, Port 22 lauscht", actual: "aktiviert, aber Port 22 lauscht nicht",
+                                hint: "Dienst wird gestartet.", canFix: true))
+            } else {
+                out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .ok,
+                                desired: "aktiv, Port 22 lauscht", actual: "aktiv, Port 22 lauscht"))
+            }
         } else {
-            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh, state: .ok,
-                            desired: "aktiv, Port 22 lauscht", actual: "aktiv, Port 22 lauscht"))
+            let healthy = serviceDisabled && !listening
+            let actual: String
+            if serviceDisabled && !listening {
+                actual = "deaktiviert, Port 22 geschlossen"
+            } else if !serviceDisabled && !listening {
+                actual = "Dienst ist aktiviert"
+            } else if serviceDisabled && listening {
+                actual = "Port 22 lauscht"
+            } else {
+                actual = "Dienst ist aktiviert, Port 22 lauscht"
+            }
+            out.append(make("ssh.service", "SSH", "Remote Login", feature: .ssh,
+                            state: healthy ? .ok : .error,
+                            desired: "deaktiviert, Port 22 geschlossen", actual: actual,
+                            hint: healthy ? nil : "Remote Login wird deaktiviert.", canFix: !healthy))
         }
 
         // Per-user access.
@@ -164,7 +183,9 @@ public struct CheckEvaluator: Sendable {
         }
 
         if !state.features.ssh {
-            return out.map { disabledCopy($0, feature: .ssh) }
+            return out.map { result in
+                result.id == "ssh.service" ? result : disabledCopy(result, feature: .ssh)
+            }
         }
         return out
     }
@@ -238,24 +259,41 @@ public struct CheckEvaluator: Sendable {
 
         // The launchd job is socket-activated (launchd listens on 5900 itself),
         // so only the launchd override and the listening port are meaningful.
+        // When VNC is disabled, both values must be in the off state instead.
         let disabled = t.isServiceDisabled("com.apple.screensharing")
-        if disabled {
-            out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .error,
-                            desired: "Dienst aktiviert", actual: "Dienst ist deaktiviert",
-                            hint: "Bildschirmfreigabe wird aktiviert (ggf. in den Systemeinstellungen bestätigen).", canFix: true))
+        if state.features.vnc {
+            if disabled {
+                out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .error,
+                                desired: "Dienst aktiviert", actual: "Dienst ist deaktiviert",
+                                hint: "Bildschirmfreigabe wird aktiviert (ggf. in den Systemeinstellungen bestätigen).", canFix: true))
+            } else {
+                out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .ok,
+                                desired: "Dienst aktiviert", actual: "Dienst aktiviert (launchd)"))
+            }
         } else {
-            out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .ok,
-                            desired: "Dienst aktiviert", actual: "Dienst aktiviert (launchd)"))
+            out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc,
+                            state: disabled ? .ok : .error,
+                            desired: "deaktiviert",
+                            actual: disabled ? "deaktiviert" : "Dienst ist aktiviert",
+                            hint: disabled ? nil : "Bildschirmfreigabe wird deaktiviert.", canFix: !disabled))
         }
 
         let listening = (t.portListening(5900) ?? false) || (!isRoot && t.tcpConnectProbe(5900))
-        if listening {
-            out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .ok,
-                            desired: "Port 5900 lauscht", actual: "Port 5900 lauscht"))
+        if state.features.vnc {
+            if listening {
+                out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .ok,
+                                desired: "Port 5900 lauscht", actual: "Port 5900 lauscht"))
+            } else {
+                out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .error,
+                                desired: "Port 5900 lauscht", actual: "Port 5900 lauscht nicht",
+                                hint: "Bildschirmfreigabe starten.", canFix: true))
+            }
         } else {
-            out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc, state: .error,
-                            desired: "Port 5900 lauscht", actual: "Port 5900 lauscht nicht",
-                            hint: "Bildschirmfreigabe starten.", canFix: true))
+            out.append(make("vnc.listen", "VNC", "VNC-Port", feature: .vnc,
+                            state: listening ? .error : .ok,
+                            desired: "Port 5900 geschlossen",
+                            actual: listening ? "Port 5900 lauscht" : "Port 5900 geschlossen",
+                            hint: listening ? "Bildschirmfreigabe wird deaktiviert." : nil, canFix: listening))
         }
 
         // User ACL: macOS only creates the group when access is restricted.
@@ -292,7 +330,10 @@ public struct CheckEvaluator: Sendable {
         }
 
         if !state.features.vnc {
-            return out.map { disabledCopy($0, feature: .vnc) }
+            return out.map { result in
+                if result.id == "vnc.service" || result.id == "vnc.listen" { return result }
+                return disabledCopy(result, feature: .vnc)
+            }
         }
         return out
     }

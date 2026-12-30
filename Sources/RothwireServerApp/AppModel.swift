@@ -197,9 +197,13 @@ final class AppModel: ObservableObject {
     }
 
     func featureState(_ feature: Feature) -> CheckState {
-        guard state?.features[feature] == true else { return .disabled }
+        guard let state else { return .disabled }
+        let enabled = state.features[feature]
+        // SSH and VNC also verify that their services and ports are off.
+        guard enabled || feature == .ssh || feature == .vnc else { return .disabled }
+        guard daemonReachable else { return .warning }
         let checks = featureChecks(feature)
-        return checks.map(\.state).max() ?? .ok
+        return checks.map(\.state).max() ?? .disabled
     }
 
     /// Rewrites the state file so the daemon re-runs checks and repairs immediately.

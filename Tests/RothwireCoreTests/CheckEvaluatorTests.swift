@@ -172,16 +172,57 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
-    func testDisabledFeaturesAreMarkedDisabled() {
+    func testDisabledFeaturesKeepServiceChecksActive() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags()))
         let evaluator = CheckEvaluator(paths: system.paths)
         let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: nil, isRoot: false)
-        let featureChecks = results.filter { $0.feature != nil }
-        XCTAssertFalse(featureChecks.isEmpty)
-        XCTAssertTrue(featureChecks.allSatisfy { $0.state == .disabled })
+        byID(results) { id in
+            XCTAssertEqual(id["ssh.service"]?.state, .error)
+            XCTAssertEqual(id["ssh.service"]?.desired, "deaktiviert, Port 22 geschlossen")
+            XCTAssertEqual(id["vnc.service"]?.state, .error)
+            XCTAssertEqual(id["vnc.listen"]?.state, .error)
+            XCTAssertEqual(id["ssh.config"]?.state, .disabled)
+            XCTAssertEqual(id["vnc.users"]?.state, .disabled)
+            XCTAssertEqual(id["wg.tools"]?.state, .disabled)
+            XCTAssertEqual(id["opencode.service"]?.state, .disabled)
+        }
         XCTAssertEqual(results.first { $0.id == "macos.sleep" }?.state, .disabled)
         XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.state, .disabled)
         XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.feature, .wireguard)
+    }
+
+    func testDisabledSSHAndVNCAreHealthyWhenServicesAndPortsAreOff() {
+        let system = makeHealthySystem(state: makeTestState(features: FeatureFlags()))
+        system.runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
+                          "\"com.apple.screensharing\" => disabled\n\"com.openssh.sshd\" => disabled\n")
+        system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                          "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n")
+        let evaluator = CheckEvaluator(paths: system.paths)
+        let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: nil, isRoot: false)
+        byID(results) { id in
+            XCTAssertEqual(id["ssh.service"]?.state, .ok)
+            XCTAssertEqual(id["ssh.service"]?.actual, "deaktiviert, Port 22 geschlossen")
+            XCTAssertEqual(id["ssh.service"]?.canFix, false)
+            XCTAssertEqual(id["vnc.service"]?.state, .ok)
+            XCTAssertEqual(id["vnc.listen"]?.state, .ok)
+            XCTAssertEqual(id["vnc.listen"]?.actual, "Port 5900 geschlossen")
+            XCTAssertEqual(id["vnc.listen"]?.canFix, false)
+        }
+    }
+
+    func testDisabledSSHAndVNCReportOpenPortsIndependently() {
+        let system = makeHealthySystem(state: makeTestState(features: FeatureFlags()))
+        system.runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
+                          "\"com.apple.screensharing\" => disabled\n\"com.openssh.sshd\" => disabled\n")
+        let evaluator = CheckEvaluator(paths: system.paths)
+        let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: nil, isRoot: false)
+        byID(results) { id in
+            XCTAssertEqual(id["ssh.service"]?.state, .error)
+            XCTAssertEqual(id["ssh.service"]?.actual, "Port 22 lauscht")
+            XCTAssertEqual(id["vnc.service"]?.state, .ok)
+            XCTAssertEqual(id["vnc.listen"]?.state, .error)
+            XCTAssertEqual(id["vnc.listen"]?.actual, "Port 5900 lauscht")
+        }
     }
 
     func testWireGuardTunnelDown() {

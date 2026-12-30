@@ -186,6 +186,7 @@ struct SidebarView: View {
                         SidebarItem(
                             page: page,
                             selected: selection == page,
+                            enabled: sidebarEnabled(for: page),
                             status: sidebarStatus(for: page)
                         ) {
                             selection = page
@@ -245,6 +246,13 @@ struct SidebarView: View {
         }
     }
 
+    private func sidebarEnabled(for page: AppPage) -> Bool? {
+        guard let state = model.state else { return nil }
+        if page == .dyndns { return state.dynDNS.enabled }
+        guard let feature = page.feature else { return nil }
+        return state.features[feature]
+    }
+
     private func sidebarStatus(for page: AppPage) -> CheckState? {
         guard let state = model.state else { return nil }
         if page == .dyndns {
@@ -253,15 +261,14 @@ struct SidebarView: View {
             return model.dyndnsChecks.map(\.state).max() ?? .ok
         }
         guard let feature = page.feature else { return nil }
-        guard state.features[feature] else { return .disabled }
-        guard model.daemonReachable else { return .warning }
-        return model.featureChecks(feature).map(\.state).max() ?? .ok
+        return model.featureState(feature)
     }
 }
 
 struct SidebarItem: View {
     let page: AppPage
     let selected: Bool
+    let enabled: Bool?
     let status: CheckState?
     let action: () -> Void
 
@@ -276,9 +283,14 @@ struct SidebarItem: View {
                     .font(.callout.weight(selected ? .semibold : .regular))
                     .foregroundStyle(selected ? Color.white : Color.primary)
                 Spacer(minLength: 4)
+                if let enabled {
+                    Text(enabled ? "an" : "aus")
+                        .font(.caption2.weight(.medium))
+                        .foregroundStyle(selected ? Color.white.opacity(0.85) : .secondary)
+                }
                 if let status {
                     Circle()
-                        .fill(selected ? Color.white.opacity(0.9) : checkColor(status))
+                        .fill(checkColor(status))
                         .frame(width: 8, height: 8)
                 }
             }
@@ -343,6 +355,7 @@ struct FeaturePageView: View {
     let feature: Feature
 
     private var enabled: Bool { model.state?.features[feature] ?? false }
+    private var checksWhileDisabled: Bool { feature == .ssh || feature == .vnc }
 
     var body: some View {
         ScrollView {
@@ -350,7 +363,9 @@ struct FeaturePageView: View {
                 headerCard
                 if !enabled {
                     GlassPanel {
-                        Label("Dieses Feature ist aus. Es wird nicht geprüft oder repariert.", systemImage: "power")
+                        Label(checksWhileDisabled
+                              ? "Dieses Feature ist aus. Dienst und Port werden weiterhin geprüft und bei Bedarf deaktiviert."
+                              : "Dieses Feature ist aus. Es wird nicht geprüft oder repariert.", systemImage: "power")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -390,9 +405,9 @@ struct FeaturePageView: View {
                     Toggle("Aktiv", isOn: model.binding(for: feature))
                         .toggleStyle(.switch)
                         .labelsHidden()
-                    Text(enabled ? summaryText : "aus")
+                    Text(enabled || checksWhileDisabled ? summaryText : "aus")
                         .font(.caption.weight(.medium))
-                        .foregroundStyle(enabled ? summaryColor : .secondary)
+                        .foregroundStyle(enabled || checksWhileDisabled ? summaryColor : .secondary)
                 }
             }
         }

@@ -27,9 +27,19 @@ final class EngineTests: XCTestCase {
         var off = state
         off.features = FeatureFlags()
         try store.save(off)
+        // Model the successful disable operation for the subsequent checks.
+        system.runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
+                          "\"com.apple.screensharing\" => disabled\n\"com.openssh.sshd\" => disabled\n")
+        system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                          "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n")
         engine.tick(now: Date().addingTimeInterval(1))
         let second = try XCTUnwrap(statusStore.load())
-        XCTAssertTrue(second.checks.filter { $0.feature != nil }.allSatisfy { $0.state == .disabled })
+        let offStateCheckIDs: Set<String> = ["ssh.service", "vnc.service", "vnc.listen"]
+        XCTAssertEqual(second.check(id: "ssh.service")?.state, .ok)
+        XCTAssertEqual(second.check(id: "vnc.service")?.state, .ok)
+        XCTAssertEqual(second.check(id: "vnc.listen")?.state, .ok)
+        XCTAssertTrue(second.checks.filter { $0.feature != nil && !offStateCheckIDs.contains($0.id) }
+            .allSatisfy { $0.state == .disabled })
         XCTAssertFalse(FileManager.default.fileExists(atPath: paths.sshDropInURL.path))
         XCTAssertTrue(second.recentEvents.contains { $0.message.contains("SSH-Drop-in entfernt") }, "\(second.recentEvents.map(\.message))")
         XCTAssertEqual(second.check(id: "macos.sleep")?.state, .disabled)
