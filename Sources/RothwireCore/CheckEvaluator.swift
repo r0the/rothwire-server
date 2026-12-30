@@ -16,6 +16,7 @@ public struct CheckEvaluator: Sendable {
         runner: CommandRunning,
         runtime: WireGuardRuntime? = nil,
         wireguardLastError: String? = nil,
+        endpoint: EndpointInfo? = nil,
         isRoot: Bool = geteuid() == 0,
         now: Date = Date()
     ) -> [CheckResult] {
@@ -23,7 +24,7 @@ public struct CheckEvaluator: Sendable {
         var results: [CheckResult] = []
         results += sshChecks(state: state, t: toolkit, isRoot: isRoot)
         results += vncChecks(state: state, t: toolkit, isRoot: isRoot)
-        results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, isRoot: isRoot, now: now)
+        results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, endpoint: endpoint, isRoot: isRoot, now: now)
         results += macChecks(state: state, t: toolkit)
         results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
         return results
@@ -300,6 +301,7 @@ public struct CheckEvaluator: Sendable {
         t: SystemToolkit,
         runtime: WireGuardRuntime?,
         lastError: String?,
+        endpoint: EndpointInfo?,
         isRoot: Bool,
         now: Date
     ) -> [CheckResult] {
@@ -403,15 +405,64 @@ public struct CheckEvaluator: Sendable {
                             hint: "Tunnel wird gestartet.", canFix: true))
         }
 
-        // Endpoint for client profiles.
-        if state.wireguard.endpoint.isEmpty {
-            let fallback = WireGuardConfig.defaultPeerEndpointHost(for: state.wireguard)
-            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .warning,
-                            desired: "öffentlicher Hostname oder IP", actual: "nicht gesetzt (Standard: \(fallback))",
-                            hint: "Peer-Profile verwenden die WireGuard-IP \(fallback). Für Zugriff von außerhalb in den Einstellungen einen öffentlichen Hostnamen oder eine IP eintragen; eine DynDNS-Anbindung folgt später."))
+        // Public IP and reachability through the public IP (probe done by the daemon).
+        let port = state.wireguard.listenPort
+        if let publicIP = endpoint?.publicIP {
+            out.append(make("wg.publicip", "WireGuard", "Öffentliche IP", feature: .wireguard, state: .ok,
+                            desired: "öffentliche IPv4 ermittelt", actual: publicIP))
+            switch endpoint?.publicReachable {
+            case .some(true):
+                out.append(make("wg.endpoint.reachable", "WireGuard", "Endpoint über öffentliche IP erreichbar", feature: .wireguard, state: .ok,
+                                desired: "UDP \(port) über \(publicIP) erreichbar",
+                                actual: "erreichbar über \(publicIP):\(port)"))
+            case .some(false):
+                let localTarget = endpoint?.localIP ?? "die lokale IP"
+                var hint = "Portfreigabe UDP \(port) im Router auf \(localTarget) einrichten (manuell)."
+                if let localIP = endpoint?.localIP {
+                    hint += " Bis dahin verwenden Peer-Profile die lokale IP \(localIP)."
+                } else {
+                    hint += " Ohne Freigabe ist der Endpoint von aussen nicht erreichbar."
+                }
+                if let detail = endpoint?.detail, !detail.isEmpty {
+                    hint += " Letzte Probe: \(detail)."
+                }
+                out.append(make("wg.endpoint.reachable", "WireGuard", "Endpoint über öffentliche IP erreichbar", feature: .wireguard, state: .warning,
+                                desired: "UDP \(port) über \(publicIP) erreichbar",
+                                actual: "nicht erreichbar über \(publicIP):\(port)",
+                                hint: hint))
+            case .none:
+                out.append(make("wg.endpoint.reachable", "WireGuard", "Endpoint über öffentliche IP erreichbar", feature: .wireguard, state: .info,
+                                desired: "UDP \(port) über \(publicIP) erreichbar",
+                                actual: "noch nicht geprüft",
+                                hint: "Wird vom Hintergrunddienst geprüft."))
+            }
         } else {
+            out.append(make("wg.publicip", "WireGuard", "Öffentliche IP", feature: .wireguard, state: .info,
+                            desired: "öffentliche IPv4 ermittelt", actual: "nicht ermittelbar",
+                            hint: "Ermittlung über api.ipify.org, ifconfig.me und icanhazip.com; Internetverbindung prüfen."))
+            out.append(make("wg.endpoint.reachable", "WireGuard", "Endpoint über öffentliche IP erreichbar", feature: .wireguard, state: .info,
+                            desired: "UDP \(port) über die öffentliche IP erreichbar",
+                            actual: "nicht prüfbar (öffentliche IP unbekannt)",
+                            hint: "Wird geprüft, sobald die öffentliche IP ermittelbar ist."))
+        }
+
+        // Endpoint for client profiles: manual override, public IP if reachable, else local IP.
+        let resolved = WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: endpoint)
+        let endpointDisplay = "\(resolved.host):\(resolved.port) (\(resolved.source.label))"
+        let endpointDesired = "öffentliche IP, sonst lokale IP (oder manuell)"
+        switch resolved.source {
+        case .manual, .publicIP:
             out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .ok,
-                            desired: "öffentlicher Hostname oder IP", actual: state.wireguard.endpoint))
+                            desired: endpointDesired, actual: endpointDisplay))
+        case .localIP:
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .info,
+                            desired: endpointDesired, actual: endpointDisplay,
+                            hint: "Öffentliche IP nicht erreichbar – Peer-Profile verwenden die lokale IP."))
+        case .wireguardIP:
+            out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .warning,
+                            desired: endpointDesired,
+                            actual: "nicht ermittelbar (Fallback: \(resolved.host))",
+                            hint: "Weder öffentliche noch lokale IP ermittelbar – Peer-Profile verwenden die WireGuard-IP \(resolved.host)."))
         }
 
         // Per-peer runtime.

@@ -80,6 +80,72 @@ public struct WireGuardRuntime: Codable, Equatable, Sendable {
     public var peers: [PeerRuntime]
 }
 
+/// Where the endpoint host of peer profiles comes from.
+public enum EndpointSource: String, Codable, Sendable {
+    /// Explicit host configured in the settings.
+    case manual
+    /// Public IPv4 of the router, proven reachable from the internet.
+    case publicIP
+    /// Local IPv4 of this Mac, used while the public IP is not reachable.
+    case localIP
+    /// Fallback: the WireGuard address of the server (only works inside the tunnel).
+    case wireguardIP
+
+    public var label: String {
+        switch self {
+        case .manual: return "manuell"
+        case .publicIP: return "öffentliche IP"
+        case .localIP: return "lokale IP"
+        case .wireguardIP: return "WireGuard-IP"
+        }
+    }
+}
+
+/// Endpoint host (and port) written into peer profiles.
+public struct ResolvedEndpoint: Equatable, Sendable {
+    public var host: String
+    public var port: Int
+    public var source: EndpointSource
+
+    public init(host: String, port: Int, source: EndpointSource) {
+        self.host = host
+        self.port = port
+        self.source = source
+    }
+}
+
+/// Result of the periodic public endpoint probe (part of the status snapshot, no secrets).
+public struct EndpointInfo: Codable, Equatable, Sendable {
+    /// Public IPv4 as seen from the internet, if determinable.
+    public var publicIP: String?
+    /// Local IPv4 of the primary network interface, if determinable.
+    public var localIP: String?
+    /// Name of the primary network interface (e.g. `en0`).
+    public var interface: String?
+    /// `true` when an external UDP probe reached the WireGuard port via the public IP.
+    /// `nil` while unknown (probe not possible or not yet run).
+    public var publicReachable: Bool?
+    /// Short human-readable detail about the probe.
+    public var detail: String?
+    public var checkedAt: Date?
+
+    public init(
+        publicIP: String? = nil,
+        localIP: String? = nil,
+        interface: String? = nil,
+        publicReachable: Bool? = nil,
+        detail: String? = nil,
+        checkedAt: Date? = nil
+    ) {
+        self.publicIP = publicIP
+        self.localIP = localIP
+        self.interface = interface
+        self.publicReachable = publicReachable
+        self.detail = detail
+        self.checkedAt = checkedAt
+    }
+}
+
 /// Renders WireGuard configuration files and parses `wg show dump` output.
 public enum WireGuardConfig {
     public static let defaultAllowedIPs = "10.77.0.0/24"
@@ -90,11 +156,45 @@ public enum WireGuardConfig {
         Cidr4(settings.address)?.ip ?? "10.77.0.1"
     }
 
-    /// Effective endpoint host used in peer profiles.
+    /// Effective endpoint host used in peer profiles without probe results.
     public static func peerEndpointHost(for settings: WireGuardSettings) -> String {
         let explicit = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         if !explicit.isEmpty { return explicit }
         return defaultPeerEndpointHost(for: settings)
+    }
+
+    /// Resolves the endpoint used in peer profiles:
+    /// 1. manual endpoint from the settings, if set,
+    /// 2. public IPv4 when it has been proven reachable from the internet,
+    /// 3. local IPv4 of this Mac otherwise,
+    /// 4. the server's WireGuard IP when nothing else is known.
+    public static func resolveEndpoint(
+        settings: WireGuardSettings,
+        publicIP: String?,
+        localIP: String?,
+        publicReachable: Bool?
+    ) -> ResolvedEndpoint {
+        let port = settings.listenPort
+        let explicit = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty {
+            return ResolvedEndpoint(host: explicit, port: port, source: .manual)
+        }
+        if let publicIP, !publicIP.isEmpty, publicReachable == true {
+            return ResolvedEndpoint(host: publicIP, port: port, source: .publicIP)
+        }
+        if let localIP, !localIP.isEmpty {
+            return ResolvedEndpoint(host: localIP, port: port, source: .localIP)
+        }
+        return ResolvedEndpoint(host: defaultPeerEndpointHost(for: settings), port: port, source: .wireguardIP)
+    }
+
+    public static func resolveEndpoint(settings: WireGuardSettings, info: EndpointInfo?) -> ResolvedEndpoint {
+        resolveEndpoint(
+            settings: settings,
+            publicIP: info?.publicIP,
+            localIP: info?.localIP,
+            publicReachable: info?.publicReachable
+        )
     }
 
     public static func isValidEndpointHost(_ host: String) -> Bool {
@@ -140,10 +240,17 @@ public enum WireGuardConfig {
     }
 
     /// Standard WireGuard client profile (importable by the official apps).
-    public static func renderClientConf(_ state: DesiredState, peer: Peer) -> String {
+    /// Pass the resolved endpoint from the status snapshot so the profile uses the
+    /// public IP when reachable and the local IP otherwise.
+    public static func renderClientConf(
+        _ state: DesiredState,
+        peer: Peer,
+        endpoint: ResolvedEndpoint? = nil
+    ) -> String {
         let settings = state.wireguard
         let serverPublicKey = WireGuardKey.publicKey(fromPrivateKey: settings.privateKey) ?? "(ungültiger Server-Schlüssel)"
-        let endpointHost = peerEndpointHost(for: settings)
+        let resolved = endpoint ?? resolveEndpoint(settings: settings, publicIP: nil, localIP: nil, publicReachable: nil)
+        let endpointHost = resolved.host
         let subnet: String
         if let cidr = Cidr4(settings.address) {
             subnet = cidr.subnet
@@ -164,10 +271,15 @@ public enum WireGuardConfig {
         if let psk = peer.presharedKey, !psk.isEmpty {
             lines.append("PresharedKey = \(psk)")
         }
-        if settings.endpoint.isEmpty {
+        switch resolved.source {
+        case .wireguardIP:
             lines.append("# Kein öffentlicher Endpoint gesetzt: Standard ist die WireGuard-IP \(endpointHost).")
+        case .localIP:
+            lines.append("# Automatischer Endpoint: lokale IP (öffentliche IP nicht erreichbar).")
+        case .publicIP, .manual:
+            break
         }
-        lines.append("Endpoint = \(endpointHost):\(settings.listenPort)")
+        lines.append("Endpoint = \(endpointHost):\(resolved.port)")
         lines.append("AllowedIPs = \(subnet)")
         lines.append("PersistentKeepalive = 25")
         return lines.joined(separator: "\n") + "\n"

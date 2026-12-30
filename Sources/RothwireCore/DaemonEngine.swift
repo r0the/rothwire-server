@@ -11,8 +11,13 @@ public final class DaemonEngine {
     private let reconciler: Reconciler
     private let evaluator: CheckEvaluator
     private let supervisor: WireGuardSupervisor
+    private let endpointProbe: PublicEndpointProbe
     public let checkInterval: TimeInterval
     private let reconcileInterval: TimeInterval
+    /// How often the public/local IP and the reachability are probed.
+    public var endpointRefreshInterval: TimeInterval = 300
+    /// Retry interval while public or local IP could not be determined.
+    public var endpointRetryInterval: TimeInterval = 60
 
     private let startedAt = Date()
     private var stateData: Data?
@@ -26,6 +31,14 @@ public final class DaemonEngine {
     private var latestReconcile: ReconcileInfo?
     private var cachedChecks: [String: (Date, CheckResult)] = [:]
     private var lastRuntime: WireGuardRuntime?
+    private var probePublicIP: String?
+    private var probeLocal: (interface: String, address: String)?
+    private var probeReachable: Bool?
+    private var probeDetail: String?
+    private var probeCheckedAt: Date?
+    private var probeNextDue: Date?
+    private var probePort: Int?
+    private var lastResolvedEndpoint: String?
     private var stopped = false
     private let stopLock = NSLock()
 
@@ -45,6 +58,7 @@ public final class DaemonEngine {
         self.reconciler = Reconciler(paths: paths, tools: resolvedTools)
         self.evaluator = CheckEvaluator(paths: paths, tools: resolvedTools)
         self.supervisor = WireGuardSupervisor(paths: paths, tools: resolvedTools, runner: runner)
+        self.endpointProbe = PublicEndpointProbe(runner: runner)
         self.checkInterval = max(1, checkInterval)
         self.reconcileInterval = max(5, reconcileInterval)
     }
@@ -74,6 +88,14 @@ public final class DaemonEngine {
         loadStateIfChanged(now: now)
 
         if let state {
+            refreshEndpointIfDue(state: state, now: now)
+            let resolved = WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: currentEndpointInfo)
+            let endpointKey = "\(resolved.host):\(resolved.port) (\(resolved.source.label))"
+            if let lastResolvedEndpoint, lastResolvedEndpoint != endpointKey {
+                addEvent("Peer-Endpoint: \(endpointKey)", now: now)
+            }
+            lastResolvedEndpoint = endpointKey
+
             let wgOutcome = supervisor.tick(state: state)
             record(wgOutcome, now: now)
 
@@ -98,6 +120,7 @@ public final class DaemonEngine {
                     runner: runner,
                     runtime: lastRuntime,
                     wireguardLastError: supervisor.lastError,
+                    endpoint: currentEndpointInfo,
                     isRoot: geteuid() == 0,
                     now: now
                 )
@@ -120,6 +143,62 @@ public final class DaemonEngine {
             }
             lastCheckAt = now
             writeStatus(now: now)
+        }
+    }
+
+    // MARK: - Endpoint probe
+
+    private var currentEndpointInfo: EndpointInfo? {
+        guard probeCheckedAt != nil || probePublicIP != nil || probeLocal != nil else { return nil }
+        return EndpointInfo(
+            publicIP: probePublicIP,
+            localIP: probeLocal?.address,
+            interface: probeLocal?.interface,
+            publicReachable: probeReachable,
+            detail: probeDetail,
+            checkedAt: probeCheckedAt
+        )
+    }
+
+    /// Probes public IP, local IP and reachability of the WireGuard port through
+    /// the public IP. Runs only when WireGuard is enabled and the interval elapsed
+    /// (or the UDP port changed).
+    private func refreshEndpointIfDue(state: DesiredState, now: Date) {
+        guard state.features.wireguard else { return }
+        let portChanged = probePort != nil && probePort != state.wireguard.listenPort
+        let due: Bool
+        if probeCheckedAt == nil || portChanged {
+            due = true
+        } else if let probeNextDue {
+            due = now >= probeNextDue
+        } else {
+            due = true
+        }
+        guard due else { return }
+
+        let local = endpointProbe.localIPv4()
+        let publicIP = endpointProbe.publicIPv4()
+        probeLocal = local
+        probePublicIP = publicIP
+        probePort = state.wireguard.listenPort
+        probeCheckedAt = now
+        if let publicIP, let local {
+            let outcome = endpointProbe.probePublicReachability(
+                publicIP: publicIP,
+                port: state.wireguard.listenPort,
+                interface: local.interface
+            )
+            probeReachable = outcome.reachable
+            probeDetail = outcome.detail
+            probeNextDue = now.addingTimeInterval(endpointRefreshInterval)
+        } else if publicIP == nil {
+            probeReachable = nil
+            probeDetail = "öffentliche IP nicht ermittelbar"
+            probeNextDue = now.addingTimeInterval(endpointRetryInterval)
+        } else {
+            probeReachable = nil
+            probeDetail = "lokale IP nicht ermittelbar"
+            probeNextDue = now.addingTimeInterval(endpointRetryInterval)
         }
     }
 
@@ -198,7 +277,8 @@ public final class DaemonEngine {
             checks: currentChecks,
             recentEvents: Array(events.suffix(25).reversed()),
             latestReconcile: latestReconcile,
-            wireguard: lastRuntime
+            wireguard: lastRuntime,
+            endpoint: state == nil ? nil : currentEndpointInfo
         )
         do {
             try statusStore.save(snapshot)

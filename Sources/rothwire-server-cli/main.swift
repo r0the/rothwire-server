@@ -218,6 +218,9 @@ case "init":
 
 case "peer":
     guard let sub = arguments.first else { fail("Unterbefehl fehlt: peer list|add|conf|remove") }
+    let resolvedEndpoint: (DesiredState) -> ResolvedEndpoint = { state in
+        WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: statusStore.load()?.endpoint)
+    }
     arguments.removeFirst()
     switch sub {
     case "list":
@@ -237,11 +240,20 @@ case "peer":
             let peer = try state.addPeer(name: name, presharedKey: !noPSK)
             saveState(state)
             writeErr("Peer „\(peer.name)“ angelegt: \(peer.address)/32")
+            let resolved = resolvedEndpoint(state)
             if state.wireguard.endpoint.isEmpty {
-                let fallback = WireGuardConfig.defaultPeerEndpointHost(for: state.wireguard)
-                writeErr("Hinweis: Endpoint ist noch nicht gesetzt – Client-Profile verwenden die WireGuard-IP \(fallback).")
+                switch resolved.source {
+                case .publicIP:
+                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (öffentliche IP, von aussen erreichbar)")
+                case .localIP:
+                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (lokale IP – öffentliche IP nicht erreichbar; UDP \(resolved.port) im Router freigeben)")
+                case .wireguardIP:
+                    writeErr("Hinweis: Endpoint noch nicht ermittelt (Status des Hintergrunddienstes fehlt) – Client-Profile verwenden die WireGuard-IP \(resolved.host).")
+                case .manual:
+                    break
+                }
             }
-            print(WireGuardConfig.renderClientConf(state, peer: peer), terminator: "")
+            print(WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolved), terminator: "")
         } catch {
             fail("Peer konnte nicht angelegt werden: \(error.localizedDescription)")
         }
@@ -249,7 +261,8 @@ case "peer":
         guard let name = arguments.first else { fail("Name fehlt: peer conf <name>") }
         let state = loadStateOrFail()
         guard let peer = state.peer(named: name) else { fail("Peer „\(name)“ nicht gefunden.") }
-        print(WireGuardConfig.renderClientConf(state, peer: peer), terminator: "")
+        let resolved = resolvedEndpoint(state)
+        print(WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolved), terminator: "")
     case "remove":
         guard let name = arguments.first else { fail("Name fehlt: peer remove <name>") }
         var state = loadStateOrFail()

@@ -402,10 +402,8 @@ struct FeaturePageView: View {
                 Text("Tunnel").font(.headline)
                 InfoRow(label: "Tunnel-Netz", value: state.wireguard.address)
                 InfoRow(label: "UDP-Port", value: String(state.wireguard.listenPort))
-                InfoRow(
-                    label: "Endpoint für Peers",
-                    value: "\(WireGuardConfig.peerEndpointHost(for: state.wireguard)):\(state.wireguard.listenPort)"
-                )
+                InfoRow(label: "Endpoint für Peers", value: model.endpointDisplay)
+                InfoRow(label: "Öffentliche IP", value: model.status?.endpoint?.publicIP ?? "–")
                 InfoRow(label: "Server-Public-Key", value: model.serverPublicKey, monospaced: true)
             }
         }
@@ -562,14 +560,35 @@ struct PeersView: View {
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
-                if state.wireguard.endpoint.isEmpty {
-                    Label(
-                        "Kein öffentlicher Endpoint gesetzt – Profile verwenden standardmässig die WireGuard-IP \(WireGuardConfig.defaultPeerEndpointHost(for: state.wireguard)).",
-                        systemImage: "exclamationmark.triangle"
-                    )
-                    .font(.caption)
-                    .foregroundStyle(.orange)
-                    .fixedSize(horizontal: false, vertical: true)
+                if state.wireguard.endpoint.isEmpty, let resolved = model.resolvedEndpoint {
+                    switch resolved.source {
+                    case .publicIP:
+                        Label(
+                            "Profile verwenden die öffentliche IP \(resolved.host):\(resolved.port).",
+                            systemImage: "globe"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    case .localIP:
+                        Label(
+                            "Öffentliche IP nicht erreichbar – Profile verwenden die lokale IP \(resolved.host):\(resolved.port). Im Router UDP \(resolved.port) auf diese Adresse weiterleiten und erneut prüfen.",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    case .wireguardIP:
+                        Label(
+                            "Weder öffentliche noch lokale IP ermittelbar – Profile verwenden die WireGuard-IP \(resolved.host):\(resolved.port).",
+                            systemImage: "exclamationmark.triangle"
+                        )
+                        .font(.caption)
+                        .foregroundStyle(.orange)
+                        .fixedSize(horizontal: false, vertical: true)
+                    case .manual:
+                        EmptyView()
+                    }
                 }
                 if state.peers.isEmpty {
                     Text("Noch keine Peers angelegt.")
@@ -791,8 +810,8 @@ struct SettingsView: View {
                             .textFieldStyle(.roundedBorder)
                     }
                     group("WireGuard") {
-                        labeled("Endpoint (Hostname oder IP für Peer-Profile)") {
-                            TextField("Standard: WireGuard-IP \(model.defaultPeerEndpointHost)", text: $endpoint)
+                        labeled("Endpoint (manuell, optional)") {
+                            TextField("Automatisch: öffentliche IP, sonst lokale IP", text: $endpoint)
                                 .textFieldStyle(.roundedBorder)
                         }
                         labeled("UDP-Port") {
@@ -808,7 +827,7 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                        Text("Ohne Endpoint verwenden Peer-Profile die WireGuard-IP \(model.defaultPeerEndpointHost). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
+                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Peer-Profile die öffentliche IP, sonst die lokale IP. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)

@@ -105,6 +105,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
     public var recentEvents: [Event]
     public var latestReconcile: ReconcileInfo?
     public var wireguard: WireGuardRuntime?
+    /// Public/local IP and reachability probe for the peer endpoint.
+    public var endpoint: EndpointInfo?
 
     public init(
         generatedAt: Date,
@@ -114,7 +116,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         checks: [CheckResult],
         recentEvents: [Event] = [],
         latestReconcile: ReconcileInfo? = nil,
-        wireguard: WireGuardRuntime? = nil
+        wireguard: WireGuardRuntime? = nil,
+        endpoint: EndpointInfo? = nil
     ) {
         self.generatedAt = generatedAt
         self.daemon = daemon
@@ -124,6 +127,7 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         self.recentEvents = recentEvents
         self.latestReconcile = latestReconcile
         self.wireguard = wireguard
+        self.endpoint = endpoint
     }
 
     /// Worst state among active (non-disabled) checks.

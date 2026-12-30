@@ -18,8 +18,8 @@ Der Name ist bewusst „Server“: Die App ist der Server-Teil einer kleinen Pro
 
 1. Paket installieren (Administratorkonto nötig). Der Installer legt den Zustand mit allen drei Features an und startet den Dienst. Eine ältere Installation namens „Remote Access“ wird dabei übernommen und entfernt.
 2. `Rothwire Server` öffnen. Die Seitenleiste führt zu **SSH**, **VNC** und **WireGuard**. Jede Seite zeigt den Schalter des Features und alle zugehörigen Checks mit Sollwert, Istwert und Hinweis. „Jetzt prüfen & reparieren“ in der Seitenleiste stößt den Dienst sofort an.
-3. Unter **Peers** Geräte anlegen: Schlüsselpaar und nächste freie Adresse werden erzeugt, das Profil erscheint als QR-Code und Standard-`.conf` (importierbar in der offiziellen WireGuard-App) und kann kopiert oder gesichert werden. Ohne konfigurierten Endpoint verwenden die Profile standardmässig die WireGuard-IP des Servers (`10.77.0.1`).
-4. Unter **Einstellungen** Benutzer (SSH- und VNC-Zugriff), Endpoint, UDP-Port und optionalen Client-DNS pflegen; dort stehen auch die System- und macOS-Checks. Der Endpoint ist aktuell manuell; eine DynDNS-Anbindung ist noch nicht eingebaut.
+3. Unter **Peers** Geräte anlegen: Schlüsselpaar und nächste freie Adresse werden erzeugt, das Profil erscheint als QR-Code und Standard-`.conf` (importierbar in der offiziellen WireGuard-App) und kann kopiert oder gesichert werden. Der Endpoint der Profile wird automatisch bestimmt: öffentliche IP, wenn sie von aussen erreichbar ist, sonst die lokale IP des Macs (siehe **Checks**). Ohne ermittelbare IP fällt das Profil auf die WireGuard-IP des Servers (`10.77.0.1`) zurück.
+4. Unter **Einstellungen** Benutzer (SSH- und VNC-Zugriff), optionalen manuellen Endpoint, UDP-Port und optionalen Client-DNS pflegen; dort stehen auch die System- und macOS-Checks. Ist kein Endpoint eingetragen, ermittelt der Dienst die öffentliche IP und prüft, ob der UDP-Port über den Router von aussen erreichbar ist. Eine DynDNS-Anbindung ist noch nicht eingebaut.
 
 Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehler; nur eingeschaltete Features werden geprüft und repariert.
 
@@ -27,11 +27,13 @@ Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehle
 
 - **SSH** – `Include` in `sshd_config`, Drop-in vorhanden/aktuell, effektive Konfiguration (`sshd -T`: nur Keys, kein Root, `AllowUsers`), Dienst aktiv, Port 22 lauscht, pro Benutzer Konto + `authorized_keys` mit korrekten Rechten.
 - **VNC** – Bildschirmfreigabe aktiv (launchd-Dienst ist socket-aktiviert, geprüft werden Override und Port 5900), Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung).
-- **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, Endpoint gesetzt, pro Peer Handshake-Alter und Transfer.
+- **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, öffentliche IP ermittelbar, Erreichbarkeit über die öffentliche IP (externer UDP-Probe-Dienst, per Paketmitschnitt auf dem gebundenen UDP-Port nachgewiesen; die Portfreigabe im Router bleibt manuell), Endpoint für Peer-Profile (öffentliche IP, sonst lokale IP, manueller Endpoint hat Vorrang), pro Peer Handshake-Alter und Transfer.
 - **macOS** – `sleep 0`, `autorestart 1`, `womp 1`, Firewall, FileVault (Warnung), automatische Updates.
 - **System** – fremde WireGuard-Dienste (launchd-Labels mit `wireguard`), fremde `wireguard-go`-Prozesse oder Sockets anderer Interfaces als Warnung.
 
-Automatisch behoben werden: SSH-Drop-in, SSH-Dienst, Bildschirmfreigabe-Dienst und -Zugriff, WireGuard-Konfiguration und -Tunnel, `pmset`-Werte und die Firewall. Nicht automatisch: fehlende `authorized_keys`, FileVault, Update-Einstellungen und fremde Dienste. Wo macOS für das Ein-/Ausschalten der Dienste Full Disk Access verlangt, meldet der Check das mit Hinweis.
+Automatisch behoben werden: SSH-Drop-in, SSH-Dienst, Bildschirmfreigabe-Dienst und -Zugriff, WireGuard-Konfiguration und -Tunnel, `pmset`-Werte und die Firewall. Nicht automatisch: fehlende `authorized_keys`, FileVault, Update-Einstellungen, fremde Dienste und die Portfreigabe im Router (der Check meldet sie als Warnung mit Hinweis). Wo macOS für das Ein-/Ausschalten der Dienste Full Disk Access verlangt, meldet der Check das mit Hinweis.
+
+Für die Endpoint-Ermittlung kontaktiert der Dienst `api.ipify.org` (Rückfall: `ifconfig.me`, `icanhazip.com`), um die öffentliche IPv4 zu erfragen, und `check-host.net`, das eine UDP-Probe an die öffentliche IP sendet; der Dienst prüft per Paketmitschnitt (`tcpdump`, als root), ob die Probe am WireGuard-Port ankommt. Ermittlung und Probe laufen beim Start, bei Portwechsel und danach alle 5 Minuten. Die Ergebnisse stehen im Status-Snapshot (`endpoint`), nicht in der Zustandsdatei.
 
 Zugriff: SSH und VNC sind im LAN und über WireGuard erreichbar. Eine Beschränkung auf das Tunnelnetz (pf) ist bewusst nicht eingebaut.
 
@@ -81,7 +83,7 @@ rothwire-server version
 
 ## Grenzen
 
-- Kein DynDNS: Endpoint manuell in den Einstellungen setzen (sonst verwenden Peer-Profile die WireGuard-IP des Servers); Portfreigabe (UDP 51820) im Router bleibt manuell.
+- Kein DynDNS: Die öffentliche IP wird nur periodisch neu ermittelt und in Peer-Profile übernommen; ein Hostname als Endpoint muss manuell in den Einstellungen gesetzt werden. Die Portfreigabe (UDP 51820) im Router bleibt manuell – ohne sie verwenden Peer-Profile die lokale IP.
 - Kein externes Monitoring/Heartbeat: Überwachung läuft lokal auf dem Mac.
 - Automatik für Remote Login/Bildschirmfreigabe nutzt `launchctl` mit `systemsetup`-Rückfall; falls macOS Full Disk Access verlangt oder ein Schalter nur in den Systemeinstellungen geht, bleibt der Check rot mit Hinweis.
 - FileVault an bedeutet: Nach Neustart ist lokale Anmeldung nötig, der Dienst startet erst danach.

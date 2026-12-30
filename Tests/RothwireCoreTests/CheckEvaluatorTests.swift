@@ -187,6 +187,45 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
+    func testPublicEndpointChecksUsePublicIPWhenReachable() {
+        var state = makeTestState(features: FeatureFlags(wireguard: true), users: ["alice"])
+        state.wireguard.endpoint = ""
+        let system = makeHealthySystem(state: state)
+        let evaluator = CheckEvaluator(paths: system.paths)
+        let info = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.50.10", interface: "en0",
+                                publicReachable: true, detail: "UDP-Probe von außen empfangen", checkedAt: Date())
+        let results = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime,
+                                         endpoint: info, isRoot: false)
+        byID(results) { id in
+            XCTAssertEqual(id["wg.publicip"]?.state, .ok)
+            XCTAssertEqual(id["wg.publicip"]?.actual, "198.51.100.23")
+            XCTAssertEqual(id["wg.endpoint.reachable"]?.state, .ok)
+            XCTAssertEqual(id["wg.endpoint"]?.state, .ok)
+            XCTAssertTrue(id["wg.endpoint"]?.actual.contains("198.51.100.23:51820 (öffentliche IP)") ?? false)
+        }
+
+        let blocked = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.50.10", interface: "en0",
+                                   publicReachable: false, detail: "keine UDP-Probe auf Port 51820 empfangen",
+                                   checkedAt: Date())
+        let blockedResults = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime,
+                                                endpoint: blocked, isRoot: false)
+        byID(blockedResults) { id in
+            XCTAssertEqual(id["wg.endpoint.reachable"]?.state, .warning)
+            XCTAssertEqual(id["wg.endpoint.reachable"]?.canFix, false)
+            XCTAssertTrue(id["wg.endpoint.reachable"]?.hint?.contains("Portfreigabe UDP 51820 im Router auf 192.168.50.10") ?? false)
+            XCTAssertEqual(id["wg.endpoint"]?.state, .info)
+            XCTAssertTrue(id["wg.endpoint"]?.actual.contains("192.168.50.10:51820 (lokale IP)") ?? false)
+        }
+
+        // Without probe results the checks are informative, the fallback stays.
+        let resultsWithoutInfo = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime, isRoot: false)
+        byID(resultsWithoutInfo) { id in
+            XCTAssertEqual(id["wg.publicip"]?.state, .info)
+            XCTAssertEqual(id["wg.endpoint.reachable"]?.state, .info)
+            XCTAssertEqual(id["wg.endpoint"]?.state, .warning)
+        }
+    }
+
     func testConflictChecksWarnAboutForeignInstallations() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags(wireguard: true)))
         system.runner.stubOutput("/bin/launchctl", ["list"],

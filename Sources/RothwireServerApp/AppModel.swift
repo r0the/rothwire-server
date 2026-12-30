@@ -68,10 +68,15 @@ final class AppModel: ObservableObject {
         return WireGuardKey.publicKey(fromPrivateKey: key) ?? "–"
     }
 
-    /// Endpoint host peer profiles fall back to when no public endpoint is configured.
-    var defaultPeerEndpointHost: String {
-        guard let settings = state?.wireguard else { return "10.77.0.1" }
-        return WireGuardConfig.defaultPeerEndpointHost(for: settings)
+    /// Endpoint used in peer profiles: manual, public IP (when reachable) or local IP.
+    var resolvedEndpoint: ResolvedEndpoint? {
+        guard let settings = state?.wireguard else { return nil }
+        return WireGuardConfig.resolveEndpoint(settings: settings, info: status?.endpoint)
+    }
+
+    var endpointDisplay: String {
+        guard let resolved = resolvedEndpoint else { return "–" }
+        return "\(resolved.host):\(resolved.port) (\(resolved.source.label))"
     }
 
     // MARK: - Polling
@@ -221,6 +226,6 @@ final class AppModel: ObservableObject {
 
     func clientConf(for peer: Peer) -> String {
         guard let state else { return "" }
-        return WireGuardConfig.renderClientConf(state, peer: peer)
+        return WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolvedEndpoint)
     }
 }

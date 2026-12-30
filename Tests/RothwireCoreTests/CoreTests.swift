@@ -90,6 +90,62 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(WireGuardConfig.peerEndpointHost(for: empty.wireguard), "10.88.0.1")
     }
 
+    func testEndpointResolutionAndClientRendering() {
+        var state = makeTestState(users: ["alice"])
+        let peer = state.peers[0]
+        var settings = state.wireguard
+        settings.endpoint = ""
+
+        // Manual endpoint always wins.
+        let manual = WireGuardConfig.resolveEndpoint(
+            settings: state.wireguard, publicIP: "198.51.100.23", localIP: "192.168.50.10", publicReachable: true
+        )
+        XCTAssertEqual(manual.source, .manual)
+        XCTAssertEqual(manual.host, "vpn.example.com")
+
+        // Reachable public IP.
+        let publicIP = WireGuardConfig.resolveEndpoint(
+            settings: settings, publicIP: "198.51.100.23", localIP: "192.168.50.10", publicReachable: true
+        )
+        XCTAssertEqual(publicIP.host, "198.51.100.23")
+        XCTAssertEqual(publicIP.source, .publicIP)
+        XCTAssertEqual(publicIP.port, 51820)
+
+        // Public IP not reachable or not yet checked: local IP.
+        let blocked = WireGuardConfig.resolveEndpoint(
+            settings: settings, publicIP: "198.51.100.23", localIP: "192.168.50.10", publicReachable: false
+        )
+        XCTAssertEqual(blocked.host, "192.168.50.10")
+        XCTAssertEqual(blocked.source, .localIP)
+        let unchecked = WireGuardConfig.resolveEndpoint(
+            settings: settings, publicIP: "198.51.100.23", localIP: "192.168.50.10", publicReachable: nil
+        )
+        XCTAssertEqual(unchecked.source, .localIP)
+
+        // Nothing known: WireGuard IP fallback.
+        let fallback = WireGuardConfig.resolveEndpoint(
+            settings: settings, publicIP: nil, localIP: nil, publicReachable: nil
+        )
+        XCTAssertEqual(fallback.host, "10.77.0.1")
+        XCTAssertEqual(fallback.source, .wireguardIP)
+
+        let info = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.50.10", interface: "en0",
+                                publicReachable: true, detail: nil, checkedAt: nil)
+        XCTAssertEqual(WireGuardConfig.resolveEndpoint(settings: settings, info: info).source, .publicIP)
+        let blockedInfo = EndpointInfo(publicIP: "198.51.100.23", localIP: "192.168.50.10", interface: "en0",
+                                       publicReachable: false, detail: nil, checkedAt: nil)
+        XCTAssertEqual(WireGuardConfig.resolveEndpoint(settings: settings, info: blockedInfo).source, .localIP)
+
+        var automatic = state
+        automatic.wireguard = settings
+        let publicConf = WireGuardConfig.renderClientConf(automatic, peer: peer, endpoint: publicIP)
+        XCTAssertTrue(publicConf.contains("Endpoint = 198.51.100.23:51820"))
+        XCTAssertFalse(publicConf.contains("WireGuard-IP"))
+        let localConf = WireGuardConfig.renderClientConf(automatic, peer: peer, endpoint: blocked)
+        XCTAssertTrue(localConf.contains("Endpoint = 192.168.50.10:51820"))
+        XCTAssertTrue(localConf.contains("lokale IP"))
+    }
+
     func testDumpParsing() {
         let dump = [
             "cHJpdmF0ZQ==\td2cHB1Yg==\t51820\toff",

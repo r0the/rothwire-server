@@ -54,6 +54,35 @@ final class EngineTests: XCTestCase {
         XCTAssertTrue(status.stateLoaded)
     }
 
+    func testEngineProbesPublicEndpointAndPublishesIt() throws {
+        let paths = makeTempPaths()
+        let runner = FakeCommandRunner()
+        var state = makeTestState(features: FeatureFlags(wireguard: true), users: ["alice"])
+        state.wireguard.endpoint = ""
+        try StateStore(paths: paths).save(state)
+
+        runner.stubOutput("/sbin/route", ["-n", "get", "default"], "   interface: en0\n")
+        runner.stubOutput("/usr/sbin/ipconfig", ["getifaddr", "en0"], "192.168.50.10\n")
+        runner.stub(match: { exec, args in
+            exec == "/usr/bin/curl" && args.contains("https://api.ipify.org")
+        }, result: CommandResult(exitCode: 0, stdout: "198.51.100.23\n"))
+        runner.stub("/bin/sh", result: CommandResult(
+            exitCode: 0,
+            stdout: "IP 81.6.41.187.41234 > 198.51.100.23.51820: UDP, length 12\n"
+        ))
+
+        let engine = DaemonEngine(paths: paths, runner: runner, checkInterval: 1)
+        engine.tick()
+
+        let status = try XCTUnwrap(StatusStore(paths: paths).load())
+        XCTAssertEqual(status.endpoint?.publicIP, "198.51.100.23")
+        XCTAssertEqual(status.endpoint?.localIP, "192.168.50.10")
+        XCTAssertEqual(status.endpoint?.publicReachable, true)
+        XCTAssertEqual(status.check(id: "wg.publicip")?.state, .ok)
+        XCTAssertEqual(status.check(id: "wg.endpoint.reachable")?.state, .ok)
+        XCTAssertTrue(status.check(id: "wg.endpoint")?.actual.contains("198.51.100.23:51820 (öffentliche IP)") ?? false)
+    }
+
     func testEngineWithoutStateWritesEmptySnapshot() throws {
         let paths = makeTempPaths()
         let runner = FakeCommandRunner()
