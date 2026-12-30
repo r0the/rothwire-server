@@ -20,10 +20,10 @@ public struct ReconcileOutcome: Sendable {
 /// Applies all automatically manageable parts of the desired state.
 /// Idempotent: only differences from the current system cause actions.
 public struct Reconciler: Sendable {
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
     public let tools: ToolPaths
 
-    public init(paths: RemoteAccessPaths, tools: ToolPaths? = nil) {
+    public init(paths: RothwirePaths, tools: ToolPaths? = nil) {
         self.paths = paths
         self.tools = tools ?? ToolPaths(directory: paths.toolsDirectory)
     }

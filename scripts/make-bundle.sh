@@ -1,5 +1,5 @@
 #!/bin/sh
-# Assemble a local RemoteAccess.app from a release SwiftPM build.
+# Assemble a local Rothwire Server.app from a release SwiftPM build.
 # Requires Xcode (SwiftUI macros are not part of the CommandLineTools).
 # Signing is ad-hoc; the app is meant for local use.
 #
@@ -14,28 +14,28 @@ VERSION="${1:-$(tr -d '[:space:]' < VERSION)}"
     exit 1
 }
 
-APP_DIR="build/RemoteAccess.app"
-[ -f Resources/RemoteAccess.icns ] || {
-    printf 'make-bundle: Resources/RemoteAccess.icns fehlt (scripts/make-icon.sh ausführen)\n' >&2
+APP_DIR="build/Rothwire Server.app"
+[ -f Resources/RothwireServer.icns ] || {
+    printf 'make-bundle: Resources/RothwireServer.icns fehlt (scripts/make-icon.sh ausführen)\n' >&2
     exit 1
 }
 
-swift build -c release --product RemoteAccess
-swift build -c release --product remote-accessd
-swift build -c release --product remote-access
+swift build -c release --product RothwireServer
+swift build -c release --product rothwire-serverd
+swift build -c release --product rothwire-server
 
 rm -rf "$APP_DIR"
 mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources/tools"
-cp .build/release/RemoteAccess "$APP_DIR/Contents/MacOS/RemoteAccess"
-cp .build/release/remote-accessd "$APP_DIR/Contents/MacOS/remote-accessd"
-cp .build/release/remote-access "$APP_DIR/Contents/MacOS/remote-access"
+cp .build/release/RothwireServer "$APP_DIR/Contents/MacOS/RothwireServer"
+cp .build/release/rothwire-serverd "$APP_DIR/Contents/MacOS/rothwire-serverd"
+cp .build/release/rothwire-server "$APP_DIR/Contents/MacOS/rothwire-server"
 cp Resources/Tools/wireguard-go Resources/Tools/wg "$APP_DIR/Contents/Resources/tools/"
 cp Resources/Tools/LICENSE.wireguard-go Resources/Tools/LICENSE.wireguard-tools Resources/Tools/VERSIONS \
     "$APP_DIR/Contents/Resources/tools/"
-chmod 755 "$APP_DIR/Contents/MacOS/RemoteAccess" "$APP_DIR/Contents/MacOS/remote-accessd" \
-    "$APP_DIR/Contents/MacOS/remote-access" \
+chmod 755 "$APP_DIR/Contents/MacOS/RothwireServer" "$APP_DIR/Contents/MacOS/rothwire-serverd" \
+    "$APP_DIR/Contents/MacOS/rothwire-server" \
     "$APP_DIR/Contents/Resources/tools/wireguard-go" "$APP_DIR/Contents/Resources/tools/wg"
-cp Resources/RemoteAccess.icns "$APP_DIR/Contents/Resources/RemoteAccess.icns"
+cp Resources/RothwireServer.icns "$APP_DIR/Contents/Resources/RothwireServer.icns"
 sed -e "s/\$(MARKETING_VERSION)/$VERSION/" \
     -e "s/\$(DEVELOPMENT_LANGUAGE)/de/" \
     Resources/Info.plist > "$APP_DIR/Contents/Info.plist"

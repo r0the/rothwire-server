@@ -1,7 +1,7 @@
 import Foundation
-import RemoteAccessCore
+import RothwireCore
 
-let paths = RemoteAccessPaths.default()
+let paths = RothwirePaths.default()
 let stateStore = StateStore(paths: paths)
 let statusStore = StatusStore(paths: paths)
 
@@ -10,25 +10,25 @@ func writeErr(_ message: String) {
 }
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
-    writeErr("remote-access: \(message)")
+    writeErr("rothwire-server: \(message)")
     exit(code)
 }
 
 func printHelp() {
     print("""
-    remote-access \(remoteAccessVersion) – Steuerung und Diagnose für Remote Access
+    rothwire-server \(rothwireVersion) – Steuerung und Diagnose für Rothwire Server
 
     Aufrufe:
-      remote-access status [--json]            Letzten Status des Hintergrunddienstes anzeigen
-      remote-access check [--direct] [--json]  Checks anzeigen (--direct: direkt auf diesem Mac, ohne Dienst)
-      remote-access init [--users a,b] [--enable] [--endpoint host] [--force]
+      rothwire-server status [--json]            Letzten Status des Hintergrunddienstes anzeigen
+      rothwire-server check [--direct] [--json]  Checks anzeigen (--direct: direkt auf diesem Mac, ohne Dienst)
+      rothwire-server init [--users a,b] [--enable] [--endpoint host] [--force]
                                                Zustandsdatei anlegen (normalerweise macht das die App)
-      remote-access peer list                  WireGuard-Peers auflisten
-      remote-access peer add <name> [--no-psk]
+      rothwire-server peer list                  WireGuard-Peers auflisten
+      rothwire-server peer add <name> [--no-psk]
                                                Peer anlegen und Client-Konfiguration ausgeben
-      remote-access peer conf <name>           Client-Konfiguration ausgeben (Standard-.conf)
-      remote-access peer remove <name>         Peer entfernen
-      remote-access version                    Version anzeigen
+      rothwire-server peer conf <name>           Client-Konfiguration ausgeben (Standard-.conf)
+      rothwire-server peer remove <name>         Peer entfernen
+      rothwire-server version                    Version anzeigen
 
     Zustandsdatei: \(paths.stateFileURL.path)
     Statusdatei:   \(paths.statusFileURL.path)
@@ -92,7 +92,7 @@ func printChecks(_ checks: [CheckResult], snapshot: StatusSnapshot?) {
 func loadStateOrFail() -> DesiredState {
     do {
         guard let state = try stateStore.load() else {
-            fail("Kein Zustand gefunden (\(paths.stateFileURL.path)). Zuerst „remote-access init“ oder die App verwenden.")
+            fail("Kein Zustand gefunden (\(paths.stateFileURL.path)). Zuerst „rothwire-server init“ oder die App verwenden.")
         }
         return state
     } catch {
@@ -135,7 +135,7 @@ func option(_ name: String) -> String? {
 
 switch command {
 case "version", "--version", "-v":
-    print(remoteAccessVersion)
+    print(rothwireVersion)
 
 case "help", "--help", "-h":
     printHelp()
@@ -143,13 +143,13 @@ case "help", "--help", "-h":
 case "status":
     let asJSON = flag("--json")
     guard let snapshot = statusStore.load() else {
-        fail("Kein Status verfügbar (\(paths.statusFileURL.path)). Läuft der Hintergrunddienst (remote-accessd)?")
+        fail("Kein Status verfügbar (\(paths.statusFileURL.path)). Läuft der Hintergrunddienst (rothwire-serverd)?")
     }
     if asJSON {
         print(encodeJSON(snapshot))
     } else {
         let age = Int(Date().timeIntervalSince(snapshot.generatedAt))
-        print("Remote Access \(snapshot.daemon.version) – Status von \(timestampFormatter.string(from: snapshot.generatedAt)) (vor \(max(0, age)) s)")
+        print("Rothwire Server \(snapshot.daemon.version) – Status von \(timestampFormatter.string(from: snapshot.generatedAt)) (vor \(max(0, age)) s)")
         print("Daemon: PID \(snapshot.daemon.pid), Intervall \(Int(snapshot.daemon.checkInterval)) s")
         if let error = snapshot.stateError {
             print("Zustandsfehler: \(error)")
@@ -182,7 +182,7 @@ case "check":
         }
     } else {
         guard let snapshot = statusStore.load() else {
-            fail("Kein Status verfügbar. Entweder den Hintergrunddienst starten oder „remote-access check --direct“ verwenden.")
+            fail("Kein Status verfügbar. Entweder den Hintergrunddienst starten oder „rothwire-server check --direct“ verwenden.")
         }
         if asJSON {
             print(encodeJSON(snapshot))
@@ -261,5 +261,5 @@ case "peer":
     }
 
 default:
-    fail("Unbekannter Befehl „\(command)“. „remote-access help“ zeigt alle Aufrufe.")
+    fail("Unbekannter Befehl „\(command)“. „rothwire-server help“ zeigt alle Aufrufe.")
 }

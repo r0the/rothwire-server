@@ -95,7 +95,7 @@ public enum WireGuardConfig {
     /// Contains `Address` for human readers and wg-quick compatibility.
     public static func renderServerConf(_ state: DesiredState) -> String {
         var lines: [String] = []
-        lines.append("# Managed by Remote Access. Changes will be overwritten.")
+        lines.append("# Managed by Rothwire Server. Changes will be overwritten.")
         lines.append("[Interface]")
         lines.append("Address = \(state.wireguard.address)")
         lines.append("PrivateKey = \(state.wireguard.privateKey)")

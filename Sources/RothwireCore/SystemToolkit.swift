@@ -4,10 +4,10 @@ import Foundation
 /// reconciler. Everything goes through `CommandRunning`, so tests can fake it.
 public struct SystemToolkit: Sendable {
     public let runner: CommandRunning
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
     public let tools: ToolPaths
 
-    public init(runner: CommandRunning, paths: RemoteAccessPaths, tools: ToolPaths) {
+    public init(runner: CommandRunning, paths: RothwirePaths, tools: ToolPaths) {
         self.runner = runner
         self.paths = paths
         self.tools = tools
@@ -46,6 +46,24 @@ public struct SystemToolkit: Sendable {
 
     public func isServiceLoaded(_ label: String) -> Bool {
         runner.run("/bin/launchctl", ["print", "system/\(label)"], timeout: 5).ok
+    }
+
+    /// Loaded launchd jobs whose label mentions WireGuard and that do not
+    /// belong to Rothwire Server (e.g. leftovers of earlier tools). Works for
+    /// root (system domain); unprivileged callers see fewer jobs.
+    public func foreignWireGuardServiceLabels() -> [String] {
+        let ownLabel = "dev.r0the.rothwire.serverd"
+        let r = runner.run("/bin/launchctl", ["list"], timeout: 5)
+        guard r.ok else { return [] }
+        var labels: [String] = []
+        for line in r.stdout.split(separator: "\n").dropFirst() {
+            let parts = line.split(whereSeparator: { $0 == " " || $0 == "\t" }).map(String.init)
+            guard parts.count >= 3 else { continue }
+            let label = parts[2]
+            if label == ownLabel { continue }
+            if label.lowercased().contains("wireguard") { labels.append(label) }
+        }
+        return labels.sorted()
     }
 
     // MARK: - Processes and ports
@@ -96,7 +114,7 @@ public struct SystemToolkit: Sendable {
 
     public static func renderSSHDDropIn(users: [String]) -> String {
         var lines = [
-            "# Managed by Remote Access. Changes will be overwritten.",
+            "# Managed by Rothwire Server. Changes will be overwritten.",
             "PasswordAuthentication no",
             "KbdInteractiveAuthentication no",
             "PubkeyAuthentication yes",

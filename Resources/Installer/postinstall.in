@@ -1,14 +1,46 @@
 #!/bin/sh
-# Postinstall für Remote Access. Läuft als root.
+# Postinstall für Rothwire Server. Läuft als root.
 set -u
 
-PLIST="/Library/LaunchDaemons/dev.wintermute.remote-accessd.plist"
+PLIST="/Library/LaunchDaemons/dev.r0the.rothwire.serverd.plist"
 USER_NAME="@USER@"
 USERS="@USERS@"
 USER_HOME="/Users/$USER_NAME"
-STATE_DIR="$USER_HOME/Library/Application Support/RemoteAccess"
-CLI="/Applications/RemoteAccess.app/Contents/MacOS/remote-access"
-LABEL="dev.wintermute.remote-accessd"
+STATE_DIR="$USER_HOME/Library/Application Support/Rothwire Server"
+STATUS_DIR="/Library/Application Support/Rothwire Server"
+CLI="/Applications/Rothwire Server.app/Contents/MacOS/rothwire-server"
+LABEL="dev.r0the.rothwire.serverd"
+
+# --- Migration der früheren Installation „Remote Access“ (<= 0.1.6) ---
+OLD_PLIST=""
+for candidate in /Library/LaunchDaemons/*remote-accessd.plist; do
+    if [ -f "$candidate" ]; then
+        OLD_PLIST="$candidate"
+        break
+    fi
+done
+OLD_STATE_DIR="$USER_HOME/Library/Application Support/RemoteAccess"
+OLD_STATUS_DIR="/Library/Application Support/RemoteAccess"
+if [ -n "$OLD_PLIST" ] || [ -d "/Applications/RemoteAccess.app" ] || [ -d "$OLD_STATE_DIR" ]; then
+    if [ -n "$OLD_PLIST" ]; then
+        launchctl bootout system "$OLD_PLIST" >/dev/null 2>&1 || true
+    fi
+    sleep 1
+    # Falls der alte Dienst seinen wireguard-go nicht mehr beendet hat.
+    pkill -f "/Library/PrivilegedHelperTools/remote-access/tools/wireguard-go" >/dev/null 2>&1 || true
+    sleep 1
+    [ -n "$OLD_PLIST" ] && rm -f "$OLD_PLIST"
+    rm -rf "/Applications/RemoteAccess.app"
+    rm -f /usr/local/bin/remote-access
+    rm -f /etc/ssh/sshd_config.d/300-remote-access.conf
+    rm -rf "/Library/PrivilegedHelperTools/remote-access"
+    rm -rf "$OLD_STATUS_DIR"
+    if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$OLD_STATE_DIR/state.json" ]; then
+        mkdir -p "$STATE_DIR"
+        cp "$OLD_STATE_DIR/state.json" "$STATE_DIR/state.json"
+        rm -rf "$OLD_STATE_DIR"
+    fi
+fi
 
 # Neuen Dienst laden (alte Instanz zuerst entladen).
 launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
@@ -18,23 +50,25 @@ launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || launchctl kickstart -k "s
 # CLI auf den PATH legen.
 mkdir -p /usr/local/bin >/dev/null 2>&1 || true
 if [ -d /usr/local/bin ]; then
-    ln -sf "$CLI" /usr/local/bin/remote-access >/dev/null 2>&1 || true
+    ln -sf "$CLI" /usr/local/bin/rothwire-server >/dev/null 2>&1 || true
 fi
 
 # Erstkonfiguration: alle Features an, angegebene Benutzer. Läuft als der
 # Zielbenutzer, damit die Zustandsdatei ihm gehört.
 if [ ! -f "$STATE_DIR/state.json" ] && [ -x "$CLI" ]; then
     /usr/bin/sudo -u "$USER_NAME" "$CLI" init --users "$USERS" --enable >/dev/null 2>&1 || true
-    if [ -d "$STATE_DIR" ]; then
-        chown -R "$USER_NAME":staff "$STATE_DIR" >/dev/null 2>&1 || true
-        chmod 700 "$STATE_DIR" >/dev/null 2>&1 || true
-        find "$STATE_DIR" -type f -exec chmod 600 {} + >/dev/null 2>&1 || true
-    fi
+fi
+
+# Besitz und Rechte der Zustandsdatei sicherstellen (auch nach Migration).
+if [ -d "$STATE_DIR" ]; then
+    chown -R "$USER_NAME":staff "$STATE_DIR" >/dev/null 2>&1 || true
+    chmod 700 "$STATE_DIR" >/dev/null 2>&1 || true
+    find "$STATE_DIR" -type f -exec chmod 600 {} + >/dev/null 2>&1 || true
 fi
 
 # Der Dienst liest die Zustandsdatei beim nächsten Durchlauf; Statusverzeichnis
 # anlegen, damit die App sofort etwas findet.
-mkdir -p "/Library/Application Support/RemoteAccess"
-chmod 755 "/Library/Application Support/RemoteAccess" >/dev/null 2>&1 || true
+mkdir -p "$STATUS_DIR"
+chmod 755 "$STATUS_DIR" >/dev/null 2>&1 || true
 
 exit 0

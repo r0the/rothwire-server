@@ -145,9 +145,9 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
 }
 
 public struct StatusStore: Sendable {
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
 
-    public init(paths: RemoteAccessPaths) {
+    public init(paths: RothwirePaths) {
         self.paths = paths
     }
 

@@ -1,5 +1,5 @@
 #!/bin/sh
-# Regenerate Resources/RemoteAccess.icns from the single source of truth
+# Regenerate Resources/RothwireServer.icns from the single source of truth
 # ../app-icon.svg. The PNG iconset is built in a temporary directory and removed
 # afterwards; only the .icns is kept in the repo. Requires iconutil (Xcode
 # Command Line Tools) and cairosvg in a throw-away venv under .build/.
@@ -18,7 +18,7 @@ if ! "$VENV/bin/python" -c "import cairosvg" 2>/dev/null; then
     "$VENV/bin/pip" install -q cairosvg
 fi
 
-ICONSET="$(mktemp -d)/RemoteAccess.iconset"
+ICONSET="$(mktemp -d)/RothwireServer.iconset"
 trap 'rm -rf "$(dirname "$ICONSET")"' EXIT
 mkdir -p "$ICONSET"
 
@@ -43,6 +43,6 @@ for name, px in sizes:
     )
 PY
 
-iconutil -c icns -o Resources/RemoteAccess.icns "$ICONSET"
-file Resources/RemoteAccess.icns
-echo "Built Resources/RemoteAccess.icns from app-icon.svg"
+iconutil -c icns -o Resources/RothwireServer.icns "$ICONSET"
+file Resources/RothwireServer.icns
+echo "Built Resources/RothwireServer.icns from app-icon.svg"

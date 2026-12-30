@@ -2,7 +2,7 @@ import Foundation
 
 /// All file system locations used by the tool. Tests override individual
 /// fields to point at temporary directories.
-public struct RemoteAccessPaths: Sendable {
+public struct RothwirePaths: Sendable {
     public var stateDirectory: URL
     public var statusDirectory: URL
     public var toolsDirectory: URL
@@ -13,8 +13,8 @@ public struct RemoteAccessPaths: Sendable {
 
     public init(
         stateDirectory: URL,
-        statusDirectory: URL = URL(fileURLWithPath: "/Library/Application Support/RemoteAccess", isDirectory: true),
-        toolsDirectory: URL = URL(fileURLWithPath: "/Library/PrivilegedHelperTools/remote-access/tools", isDirectory: true),
+        statusDirectory: URL = URL(fileURLWithPath: "/Library/Application Support/Rothwire", isDirectory: true),
+        toolsDirectory: URL = URL(fileURLWithPath: "/Library/PrivilegedHelperTools/rothwire-server/tools", isDirectory: true),
         wireguardDirectory: URL = URL(fileURLWithPath: "/etc/wireguard", isDirectory: true),
         sshConfigDirectory: URL = URL(fileURLWithPath: "/etc/ssh/sshd_config.d", isDirectory: true),
         sshMainConfigURL: URL = URL(fileURLWithPath: "/etc/ssh/sshd_config"),
@@ -30,20 +30,20 @@ public struct RemoteAccessPaths: Sendable {
     }
 
     /// Paths for the current user's state and the system-wide status file.
-    public static func `default`(home: URL? = nil) -> RemoteAccessPaths {
+    public static func `default`(home: URL? = nil) -> RothwirePaths {
         let base = home ?? FileManager.default.homeDirectoryForCurrentUser
         let stateDirectory = base
             .appendingPathComponent("Library", isDirectory: true)
             .appendingPathComponent("Application Support", isDirectory: true)
-            .appendingPathComponent("RemoteAccess", isDirectory: true)
-        return RemoteAccessPaths(stateDirectory: stateDirectory)
+            .appendingPathComponent("Rothwire Server", isDirectory: true)
+        return RothwirePaths(stateDirectory: stateDirectory)
     }
 
     public var stateFileURL: URL { stateDirectory.appendingPathComponent("state.json") }
     public var statusFileURL: URL { statusDirectory.appendingPathComponent("status.json") }
     public var wireguardConfigURL: URL { wireguardDirectory.appendingPathComponent("wg0.conf") }
-    public var sshDropInURL: URL { sshConfigDirectory.appendingPathComponent("300-remote-access.conf") }
-    public var nameFileURL: URL { runDirectory.appendingPathComponent("remote-access.name") }
+    public var sshDropInURL: URL { sshConfigDirectory.appendingPathComponent("300-rothwire-server.conf") }
+    public var nameFileURL: URL { runDirectory.appendingPathComponent("rothwire-server.name") }
 }
 
 public struct ToolPaths: Sendable {

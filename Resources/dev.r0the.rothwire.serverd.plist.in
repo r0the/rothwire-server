@@ -3,16 +3,16 @@
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>dev.wintermute.remote-accessd</string>
+    <string>dev.r0the.rothwire.serverd</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Applications/RemoteAccess.app/Contents/MacOS/remote-accessd</string>
+        <string>/Applications/Rothwire Server.app/Contents/MacOS/rothwire-serverd</string>
         <string>--state</string>
-        <string>/Users/@USER@/Library/Application Support/RemoteAccess/state.json</string>
+        <string>/Users/@USER@/Library/Application Support/Rothwire Server/state.json</string>
         <string>--tools</string>
-        <string>/Library/PrivilegedHelperTools/remote-access/tools</string>
+        <string>/Library/PrivilegedHelperTools/rothwire-server/tools</string>
         <string>--status</string>
-        <string>/Library/Application Support/RemoteAccess/status.json</string>
+        <string>/Library/Application Support/Rothwire Server/status.json</string>
         <string>--interval</string>
         <string>@INTERVAL@</string>
     </array>
@@ -25,8 +25,8 @@
     <key>ThrottleInterval</key>
     <integer>5</integer>
     <key>StandardOutPath</key>
-    <string>/var/log/remote-accessd.log</string>
+    <string>/var/log/rothwire-serverd.log</string>
     <key>StandardErrorPath</key>
-    <string>/var/log/remote-accessd.log</string>
+    <string>/var/log/rothwire-serverd.log</string>
 </dict>
 </plist>

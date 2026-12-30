@@ -1,11 +1,11 @@
 import SwiftUI
 
 @main
-struct RemoteAccessApp: App {
+struct RothwireServerApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        Window("Remote Access", id: "main") {
+        Window("Rothwire Server", id: "main") {
             ContentView()
                 .environmentObject(model)
         }
@@ -26,7 +26,7 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text("Remote Access – \(model.headline)")
+        Text("Rothwire Server – \(model.headline)")
         Divider()
         if model.daemonReachable, let status = model.status {
             let problems = status.checks.filter { $0.state == .error || $0.state == .warning }
@@ -50,7 +50,7 @@ struct MenuBarContent: View {
         }
         .disabled(model.state == nil)
         Divider()
-        Button("Remote Access beenden") {
+        Button("Rothwire Server beenden") {
             NSApp.terminate(nil)
         }
     }

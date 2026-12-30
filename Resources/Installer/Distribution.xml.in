@@ -1,20 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <installer-gui-script minSpecVersion="2">
-    <title>Remote Access</title>
-    <organization>dev.wintermute</organization>
+    <title>Rothwire Server</title>
+    <organization>dev.r0the</organization>
     <domains enable_localSystem="true" enable_anywhere="false" enable_currentUserHome="false"/>
     <options customize="never" require-scripts="false" hostArchitectures="arm64"/>
     <welcome file="welcome.html" mime-type="text/html"/>
     <conclusion file="conclusion.html" mime-type="text/html"/>
-    <pkg-ref id="dev.wintermute.remote-access"/>
+    <pkg-ref id="dev.r0the.rothwire.server"/>
     <choices-outline>
         <line choice="default">
-            <line choice="dev.wintermute.remote-access"/>
+            <line choice="dev.r0the.rothwire.server"/>
         </line>
     </choices-outline>
     <choice id="default"/>
-    <choice id="dev.wintermute.remote-access" visible="false">
-        <pkg-ref id="dev.wintermute.remote-access"/>
+    <choice id="dev.r0the.rothwire.server" visible="false">
+        <pkg-ref id="dev.r0the.rothwire.server"/>
     </choice>
-    <pkg-ref id="dev.wintermute.remote-access" version="@VERSION@" onConclusion="none">remote-access-component.pkg</pkg-ref>
+    <pkg-ref id="dev.r0the.rothwire.server" version="@VERSION@" onConclusion="none">rothwire-server-component.pkg</pkg-ref>
 </installer-gui-script>

@@ -1,5 +1,5 @@
 import AppKit
-import RemoteAccessCore
+import RothwireCore
 import SwiftUI
 
 func checkColor(_ state: CheckState) -> Color {
@@ -86,7 +86,7 @@ struct OverviewView: View {
                 }
                 if !model.daemonReachable {
                     BannerView(
-                        text: "Hintergrunddienst nicht erreichbar. Bitte das Paket installieren bzw. remote-accessd starten. Erwartete Statusdatei: \(model.paths.statusFileURL.path)",
+                        text: "Hintergrunddienst nicht erreichbar. Bitte das Paket installieren bzw. rothwire-serverd starten. Erwartete Statusdatei: \(model.paths.statusFileURL.path)",
                         color: .orange
                     )
                 }
@@ -107,7 +107,7 @@ struct OverviewView: View {
                 .font(.system(size: 34))
                 .foregroundStyle(model.daemonReachable ? checkColor(model.overallState) : .orange)
             VStack(alignment: .leading, spacing: 2) {
-                Text("Remote Access").font(.title2.bold())
+                Text("Rothwire Server").font(.title2.bold())
                 Text(model.headline).font(.subheadline).foregroundStyle(.secondary)
             }
             Spacer()
@@ -489,12 +489,12 @@ struct SettingsView: View {
                         Text("Benutzer mit Zugriff auf SSH und Bildschirmfreigabe (kommagetrennt).")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("z. B. wintermute, stefan", text: $usersText)
+                        TextField("z. B. alice, bob", text: $usersText)
                             .textFieldStyle(.roundedBorder)
                     }
                     group("WireGuard") {
                         labeled("Endpoint (Hostname oder IP für Peer-Profile)") {
-                            TextField("z. B. rocinante.example", text: $endpoint)
+                            TextField("z. B. vpn.example.com", text: $endpoint)
                                 .textFieldStyle(.roundedBorder)
                         }
                         labeled("UDP-Port") {
@@ -529,7 +529,7 @@ struct SettingsView: View {
                         if let daemon = model.status?.daemon {
                             infoRow("Hintergrunddienst", "Version \(daemon.version), PID \(daemon.pid)")
                         }
-                        infoRow("App", "Version \(remoteAccessVersion)")
+                        infoRow("App", "Version \(rothwireVersion)")
                     }
                 }
             }

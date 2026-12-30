@@ -1,5 +1,5 @@
 import XCTest
-@testable import RemoteAccessCore
+@testable import RothwireCore
 
 final class ProcessCommandRunnerTests: XCTestCase {
     func testCapturesStdoutAndStderr() {

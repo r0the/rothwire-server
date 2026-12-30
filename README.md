@@ -1,23 +1,23 @@
-# Remote Access
+# Rothwire Server
 
 Lokale macOS-App für einen Mac als Server: richtet **SSH**, **Bildschirmfreigabe (VNC)** und einen **WireGuard-Servertunnel** ein, überwacht sie laufend und prüft die wichtigsten macOS-Einstellungen dagegen. Jedes Feature ist einzeln ein- und ausschaltbar.
+
+Der Name ist bewusst „Server“: Die App ist der Server-Teil einer kleinen Produktfamilie – ein Client für Mac, iPhone oder iPad kann später dazukommen. Die WireGuard-Client-Profile sind bereits Standard-`.conf`-Dateien und damit mit jedem WireGuard-Client nutzbar.
 
 ## Bausteine
 
 | Baustein | Rolle |
 | --- | --- |
-| `RemoteAccessCore` | Zustand, Checks, Reconciliation, WireGuard-Konfiguration und -Supervisor, Statusmodell. Ohne UI. |
-| `remote-accessd` | LaunchDaemon (root). Einziger privilegierter Prozess: liest den Zustand, setzt ihn um, startet/supervisiert `wireguard-go`, schreibt den Status. |
-| `remote-access` | CLI mit denselben Funktionen für Terminal und Diagnose. |
-| `RemoteAccess.app` | SwiftUI-Menüleisten-App (ungesprivilegiert): Übersicht, Schalter, Checks, Peers mit QR-Code/`.conf`, Einstellungen. |
-| `RemoteAccess-<version>.pkg` | Installer: App nach `/Applications`, Dienst, LaunchDaemon, gebündelte WireGuard-Werkzeuge. |
-
-Die App ist unabhängig von `freeside` und fasst dessen Dateien nicht an. Vorhandene Altlasten (z. B. ein laufender freeside-WireGuard-Helper oder `local.sshd.wireguard`) werden nur als Warnung gemeldet.
+| `RothwireCore` | Zustand, Checks, Reconciliation, WireGuard-Konfiguration und -Supervisor, Statusmodell. Ohne UI. |
+| `rothwire-serverd` | LaunchDaemon (root). Einziger privilegierter Prozess: liest den Zustand, setzt ihn um, startet/supervisiert `wireguard-go`, schreibt den Status. |
+| `rothwire-server` | CLI mit denselben Funktionen für Terminal und Diagnose. |
+| `Rothwire Server.app` | SwiftUI-Menüleisten-App (ungesprivilegiert): Übersicht, Schalter, Checks, Peers mit QR-Code/`.conf`, Einstellungen. |
+| `RothwireServer-<version>.pkg` | Installer: App nach `/Applications`, Dienst, LaunchDaemon, gebündelte WireGuard-Werkzeuge. |
 
 ## Bedienung
 
-1. Paket installieren (Administratorkonto nötig). Der Installer legt den Zustand mit allen drei Features an und startet den Dienst.
-2. `Remote Access` öffnen. Die **Übersicht** zeigt pro Feature einen Schalter und darunter alle Checks mit Sollwert, Istwert und Hinweis. „Jetzt prüfen & reparieren“ stößt den Dienst sofort an.
+1. Paket installieren (Administratorkonto nötig). Der Installer legt den Zustand mit allen drei Features an und startet den Dienst. Eine ältere Installation namens „Remote Access“ wird dabei übernommen und entfernt.
+2. `Rothwire Server` öffnen. Die **Übersicht** zeigt pro Feature einen Schalter und darunter alle Checks mit Sollwert, Istwert und Hinweis. „Jetzt prüfen & reparieren“ stößt den Dienst sofort an.
 3. Unter **Peers** Geräte anlegen: Schlüsselpaar und nächste freie Adresse werden erzeugt, das Profil erscheint als QR-Code und Standard-`.conf` (importierbar in der offiziellen WireGuard-App) und kann kopiert oder gesichert werden.
 4. Unter **Einstellungen** Benutzer (SSH- und VNC-Zugriff), Endpoint, UDP-Port und optionalen Client-DNS pflegen. Der Endpoint ist aktuell manuell; eine DynDNS-Anbindung ist noch nicht eingebaut.
 
@@ -26,10 +26,10 @@ Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehle
 ## Checks
 
 - **SSH** – `Include` in `sshd_config`, Drop-in vorhanden/aktuell, effektive Konfiguration (`sshd -T`: nur Keys, kein Root, `AllowUsers`), Dienst aktiv, Port 22 lauscht, pro Benutzer Konto + `authorized_keys` mit korrekten Rechten.
-- **VNC** – Bildschirmfreigabe aktiv (launchd-Dienst ist socket-aktiviert, geprüft werden Override und Port 5900), Port 5900 lauscht, Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung).
-- **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, Endpoint gesetzt, pro Peer Handshake-Alter und Transfer, Konflikt-Check gegen fremde WireGuard-Interfaces/Prozesse und Altlast-Dienste.
+- **VNC** – Bildschirmfreigabe aktiv (launchd-Dienst ist socket-aktiviert, geprüft werden Override und Port 5900), Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung).
+- **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, Endpoint gesetzt, pro Peer Handshake-Alter und Transfer.
 - **macOS** – `sleep 0`, `autorestart 1`, `womp 1`, Firewall, FileVault (Warnung), automatische Updates.
-- **System** – fremde WireGuard-Manager (freeside-Helper, `local.sshd.wireguard`, fremde `wireguard-go`-Prozesse) als Warnung.
+- **System** – fremde WireGuard-Dienste (launchd-Labels mit `wireguard`), fremde `wireguard-go`-Prozesse oder Sockets anderer Interfaces als Warnung.
 
 Automatisch behoben werden: SSH-Drop-in, SSH-Dienst, Bildschirmfreigabe-Dienst und -Zugriff, WireGuard-Konfiguration und -Tunnel, `pmset`-Werte und die Firewall. Nicht automatisch: fehlende `authorized_keys`, FileVault, Update-Einstellungen und fremde Dienste. Wo macOS für das Ein-/Ausschalten der Dienste Full Disk Access verlangt, meldet der Check das mit Hinweis.
 
@@ -39,13 +39,13 @@ Zugriff: SSH und VNC sind im LAN und über WireGuard erreichbar. Eine Beschränk
 
 | Pfad | Inhalt |
 | --- | --- |
-| `~/Library/Application Support/RemoteAccess/state.json` | Gewünschter Zustand (`0600`, dem Benutzer gehörend): Features, Benutzer, WireGuard-Einstellungen, Peers inkl. Schlüssel. |
-| `/Library/Application Support/RemoteAccess/status.json` | Status-Snapshot (`0644`, keine Geheimnisse) für App und CLI. |
+| `~/Library/Application Support/Rothwire Server/state.json` | Gewünschter Zustand (`0600`, dem Benutzer gehörend): Features, Benutzer, WireGuard-Einstellungen, Peers inkl. Schlüssel. |
+| `/Library/Application Support/Rothwire Server/status.json` | Status-Snapshot (`0644`, keine Geheimnisse) für App und CLI. |
 | `/etc/wireguard/wg0.conf` | Verwaltete Server-Konfiguration (`0600`, root). |
-| `/etc/ssh/sshd_config.d/300-remote-access.conf` | Verwalteter SSH-Drop-in. |
-| `/Library/PrivilegedHelperTools/remote-access/tools/` | `wireguard-go`, `wg` (gebündelt, keine Homebrew-Abhängigkeit). |
-| `/Library/LaunchDaemons/dev.wintermute.remote-accessd.plist` | Dienstdefinition. |
-| `/var/log/remote-accessd.log` | Dienstprotokoll. |
+| `/etc/ssh/sshd_config.d/300-rothwire-server.conf` | Verwalteter SSH-Drop-in. |
+| `/Library/PrivilegedHelperTools/rothwire-server/tools/` | `wireguard-go`, `wg` (gebündelt, keine Homebrew-Abhängigkeit). |
+| `/Library/LaunchDaemons/dev.r0the.rothwire.serverd.plist` | Dienstdefinition. |
+| `/var/log/rothwire-serverd.log` | Dienstprotokoll. |
 
 ## Sicherheitsmodell
 
@@ -58,25 +58,25 @@ Voraussetzungen: Xcode (SwiftUI-Makros), macOS 14+, `pkgbuild`/`productbuild` au
 ```sh
 swift build
 swift test
-./scripts/make-bundle.sh                      # build/RemoteAccess.app (ad-hoc signiert)
-RA_USERS=alice,bob ./scripts/make-pkg.sh      # build/RemoteAccess-<version>.pkg
-sudo installer -pkg build/RemoteAccess-<version>.pkg -target /
+./scripts/make-bundle.sh                      # build/Rothwire Server.app (ad-hoc signiert)
+ROTHWIRE_USERS=alice,bob ./scripts/make-pkg.sh      # build/RothwireServer-<version>.pkg
+sudo installer -pkg build/RothwireServer-<version>.pkg -target /
 ```
 
-`scripts/make-icon.sh` erzeugt `Resources/RemoteAccess.icns` aus `app-icon.svg` (benötigt Homebrew `cairo`; der fertige `.icns` liegt im Repo). Das Paket ist wie die App nur ad-hoc signiert und für den lokalen Einsatz gedacht.
+`scripts/make-icon.sh` erzeugt `Resources/RothwireServer.icns` aus `app-icon.svg` (benötigt Homebrew `cairo`; der fertige `.icns` liegt im Repo). Das Paket ist wie die App nur ad-hoc signiert und für den lokalen Einsatz gedacht.
 
 ## CLI
 
 ```sh
-remote-access status            # letzter Status des Dienstes (--json für Maschinen)
-remote-access check             # Checks aus dem Status
-remote-access check --direct    # Checks direkt auf diesem Mac (ohne Dienst, teils ohne Root unvollständig)
-remote-access peer list
-remote-access peer add iPhone   # legt Peer an und gibt die .conf aus
-remote-access peer conf iPhone
-remote-access peer remove iPhone
-remote-access init --users alice,bob --enable [--endpoint host] [--force]
-remote-access version
+rothwire-server status            # letzter Status des Dienstes (--json für Maschinen)
+rothwire-server check             # Checks aus dem Status
+rothwire-server check --direct    # Checks direkt auf diesem Mac (ohne Dienst, teils ohne Root unvollständig)
+rothwire-server peer list
+rothwire-server peer add iPhone   # legt Peer an und gibt die .conf aus
+rothwire-server peer conf iPhone
+rothwire-server peer remove iPhone
+rothwire-server init --users alice,bob --enable [--endpoint host] [--force]
+rothwire-server version
 ```
 
 ## Grenzen
@@ -85,4 +85,4 @@ remote-access version
 - Kein externes Monitoring/Heartbeat: Überwachung läuft lokal auf dem Mac.
 - Automatik für Remote Login/Bildschirmfreigabe nutzt `launchctl` mit `systemsetup`-Rückfall; falls macOS Full Disk Access verlangt oder ein Schalter nur in den Systemeinstellungen geht, bleibt der Check rot mit Hinweis.
 - FileVault an bedeutet: Nach Neustart ist lokale Anmeldung nötig, der Dienst startet erst danach.
-- Die WireGuard-Werkzeuge in `Resources/Tools` stammen aus freeside (`wireguard-go` MIT, `wireguard-tools` GPL-2.0, siehe `VERSIONS` und Lizenzdateien).
+- Die WireGuard-Werkzeuge in `Resources/Tools` sind vorgebaute Upstream-Binaries (`wireguard-go` MIT, `wireguard-tools` GPL-2.0, siehe `VERSIONS` und Lizenzdateien).

@@ -1,24 +1,24 @@
 import Foundation
-import RemoteAccessCore
+import RothwireCore
 
 func printUsage() -> Never {
     let usage = """
-    remote-accessd \(remoteAccessVersion) – Hintergrunddienst für Remote Access
+    rothwire-serverd \(rothwireVersion) – Hintergrunddienst für Rothwire Server
 
     Aufruf:
-      remote-accessd --state <state.json> [--tools <verzeichnis>] [--status <status.json>] [--interval <sekunden>]
+      rothwire-serverd --state <state.json> [--tools <verzeichnis>] [--status <status.json>] [--interval <sekunden>]
 
     Läuft als root über launchd. Liest den Zustand aus der angegebenen Datei,
     setzt SSH, Bildschirmfreigabe und den WireGuard-Tunnel um und schreibt
-    regelmäßig einen Status nach /Library/Application Support/RemoteAccess/status.json.
+    regelmäßig einen Status nach /Library/Application Support/Rothwire Server/status.json.
     """
     FileHandle.standardError.write(Data((usage + "\n").utf8))
     exit(64)
 }
 
 var statePath: String?
-var toolsPath = "/Library/PrivilegedHelperTools/remote-access/tools"
-var statusPath = "/Library/Application Support/RemoteAccess/status.json"
+var toolsPath = "/Library/PrivilegedHelperTools/rothwire-server/tools"
+var statusPath = "/Library/Application Support/Rothwire Server/status.json"
 var interval: TimeInterval = 5
 
 var iterator = CommandLine.arguments.dropFirst().makeIterator()
@@ -35,7 +35,7 @@ while let arg = iterator.next() {
     case "--help", "-h":
         printUsage()
     default:
-        FileHandle.standardError.write(Data("remote-accessd: unbekanntes Argument \(arg)\n".utf8))
+        FileHandle.standardError.write(Data("rothwire-serverd: unbekanntes Argument \(arg)\n".utf8))
         exit(64)
     }
 }
@@ -45,13 +45,13 @@ guard let statePath, !statePath.isEmpty else {
 }
 
 guard geteuid() == 0 else {
-    FileHandle.standardError.write(Data("remote-accessd: muss als root laufen (launchd) – für Tests remote-access check --direct verwenden.\n".utf8))
+    FileHandle.standardError.write(Data("rothwire-serverd: muss als root laufen (launchd) – für Tests rothwire-server check --direct verwenden.\n".utf8))
     exit(1)
 }
 
 let stateURL = URL(fileURLWithPath: statePath)
 let statusURL = URL(fileURLWithPath: statusPath)
-let paths = RemoteAccessPaths(
+let paths = RothwirePaths(
     stateDirectory: stateURL.deletingLastPathComponent(),
     statusDirectory: statusURL.deletingLastPathComponent(),
     toolsDirectory: URL(fileURLWithPath: toolsPath)
@@ -69,7 +69,7 @@ let engine = DaemonEngine(
 
 signal(SIGTERM, SIG_IGN)
 signal(SIGINT, SIG_IGN)
-let signalQueue = DispatchQueue(label: "dev.wintermute.remote-accessd.signals")
+let signalQueue = DispatchQueue(label: "dev.r0the.rothwire.serverd.signals")
 var signalSources: [DispatchSourceSignal] = []
 for sig in [SIGTERM, SIGINT] {
     let source = DispatchSource.makeSignalSource(signal: sig, queue: signalQueue)
@@ -78,6 +78,6 @@ for sig in [SIGTERM, SIGINT] {
     signalSources.append(source)
 }
 
-FileHandle.standardError.write(Data("remote-accessd \(remoteAccessVersion) gestartet (state: \(stateURL.path), tools: \(toolsPath), interval: \(Int(interval))s)\n".utf8))
+FileHandle.standardError.write(Data("rothwire-serverd \(rothwireVersion) gestartet (state: \(stateURL.path), tools: \(toolsPath), interval: \(Int(interval))s)\n".utf8))
 engine.run()
-FileHandle.standardError.write(Data("remote-accessd beendet\n".utf8))
+FileHandle.standardError.write(Data("rothwire-serverd beendet\n".utf8))

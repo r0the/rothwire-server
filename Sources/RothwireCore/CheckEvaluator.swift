@@ -3,10 +3,10 @@ import Foundation
 /// Evaluates the complete check catalogue against the current system.
 /// All checks are read-only; repairs happen in `Reconciler`.
 public struct CheckEvaluator: Sendable {
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
     public let tools: ToolPaths
 
-    public init(paths: RemoteAccessPaths, tools: ToolPaths? = nil) {
+    public init(paths: RothwirePaths, tools: ToolPaths? = nil) {
         self.paths = paths
         self.tools = tools ?? ToolPaths(directory: paths.toolsDirectory)
     }
@@ -553,22 +553,14 @@ public struct CheckEvaluator: Sendable {
         _ = isRoot
         var out: [CheckResult] = []
 
-        if t.isServiceLoaded("dev.freeside.wireguard-helper") {
-            out.append(make("system.conflict.freeside-helper", "System", "Altlast: freeside-WireGuard-Helper", state: .warning,
-                            desired: "kein fremder WireGuard-Manager", actual: "freeside-Helper läuft",
-                            hint: "Der Helper gehört zu freeside und kann dasselbe Tunnelnetz verwalten. Nicht automatisch entfernt."))
+        let foreignServices = t.foreignWireGuardServiceLabels()
+        if foreignServices.isEmpty {
+            out.append(make("system.conflict.services", "System", "Fremde WireGuard-Dienste", state: .ok,
+                            desired: "kein fremder WireGuard-Manager", actual: "keine gefunden"))
         } else {
-            out.append(make("system.conflict.freeside-helper", "System", "Altlast: freeside-WireGuard-Helper", state: .ok,
-                            desired: "kein fremder WireGuard-Manager", actual: "nicht aktiv"))
-        }
-
-        if t.isServiceLoaded("local.sshd.wireguard") {
-            out.append(make("system.conflict.sshd-wireguard", "System", "Altlast: sshd über WireGuard", state: .warning,
-                            desired: "kein zweiter sshd-Dienst", actual: "local.sshd.wireguard läuft",
-                            hint: "Eigener sshd-Dienst mit separater Konfiguration; kann mit Port 22 auf 10.77.0.1 kollidieren. Nicht automatisch entfernt."))
-        } else {
-            out.append(make("system.conflict.sshd-wireguard", "System", "Altlast: sshd über WireGuard", state: .ok,
-                            desired: "kein zweiter sshd-Dienst", actual: "nicht aktiv"))
+            out.append(make("system.conflict.services", "System", "Fremde WireGuard-Dienste", state: .warning,
+                            desired: "kein fremder WireGuard-Manager", actual: foreignServices.joined(separator: ", "),
+                            hint: "Fremde WireGuard-Dienste können dasselbe Tunnelnetz verwalten. Sie werden nicht automatisch entfernt."))
         }
 
         let ourInterface = runtime?.interface

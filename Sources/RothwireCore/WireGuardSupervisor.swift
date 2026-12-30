@@ -9,7 +9,7 @@ public struct WireGuardSupervisorError: Error, LocalizedError {
 /// Supervises the bundled `wireguard-go` userspace process for the server
 /// tunnel. The daemon is the only owner of the tunnel; there is no wg-quick.
 public final class WireGuardSupervisor {
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
     public let tools: ToolPaths
     private let runner: CommandRunning
 
@@ -20,7 +20,7 @@ public final class WireGuardSupervisor {
     private var backoff: TimeInterval = 1
     public private(set) var lastError: String?
 
-    public init(paths: RemoteAccessPaths, tools: ToolPaths? = nil, runner: CommandRunning) {
+    public init(paths: RothwirePaths, tools: ToolPaths? = nil, runner: CommandRunning) {
         self.paths = paths
         self.tools = tools ?? ToolPaths(directory: paths.toolsDirectory)
         self.runner = runner
@@ -289,7 +289,7 @@ public final class WireGuardSupervisor {
         let url = paths.wireguardConfigURL
         guard let data = FileManager.default.contents(atPath: url.path),
               let text = String(data: data, encoding: .utf8),
-              text.contains("Managed by Remote Access") else { return }
+              text.contains("Managed by Rothwire Server") else { return }
         if (try? FileManager.default.removeItem(at: url)) != nil {
             out.changes.append("Tunnel-Konfiguration entfernt")
         }

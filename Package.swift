@@ -2,40 +2,40 @@
 import PackageDescription
 
 let package = Package(
-    name: "RemoteAccess",
+    name: "Rothwire",
     platforms: [
         .macOS(.v14),
     ],
     products: [
-        .library(name: "RemoteAccessCore", targets: ["RemoteAccessCore"]),
-        .executable(name: "RemoteAccess", targets: ["RemoteAccessApp"]),
-        .executable(name: "remote-access", targets: ["RemoteAccessCLI"]),
-        .executable(name: "remote-accessd", targets: ["RemoteAccessDaemon"]),
+        .library(name: "RothwireCore", targets: ["RothwireCore"]),
+        .executable(name: "RothwireServer", targets: ["RothwireServerApp"]),
+        .executable(name: "rothwire-server", targets: ["RothwireServerCLI"]),
+        .executable(name: "rothwire-serverd", targets: ["RothwireServerDaemon"]),
     ],
     targets: [
         .target(
-            name: "RemoteAccessCore",
-            path: "Sources/RemoteAccessCore"
+            name: "RothwireCore",
+            path: "Sources/RothwireCore"
         ),
         .executableTarget(
-            name: "RemoteAccessCLI",
-            dependencies: ["RemoteAccessCore"],
-            path: "Sources/remote-access-cli"
+            name: "RothwireServerCLI",
+            dependencies: ["RothwireCore"],
+            path: "Sources/rothwire-server-cli"
         ),
         .executableTarget(
-            name: "RemoteAccessDaemon",
-            dependencies: ["RemoteAccessCore"],
-            path: "Sources/remote-accessd"
+            name: "RothwireServerDaemon",
+            dependencies: ["RothwireCore"],
+            path: "Sources/rothwire-serverd"
         ),
         .executableTarget(
-            name: "RemoteAccessApp",
-            dependencies: ["RemoteAccessCore"],
-            path: "Sources/RemoteAccessApp"
+            name: "RothwireServerApp",
+            dependencies: ["RothwireCore"],
+            path: "Sources/RothwireServerApp"
         ),
         .testTarget(
-            name: "RemoteAccessCoreTests",
-            dependencies: ["RemoteAccessCore"],
-            path: "Tests/RemoteAccessCoreTests"
+            name: "RothwireCoreTests",
+            dependencies: ["RothwireCore"],
+            path: "Tests/RothwireCoreTests"
         ),
     ]
 )

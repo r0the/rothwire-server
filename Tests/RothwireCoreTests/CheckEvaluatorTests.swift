@@ -1,11 +1,11 @@
 import XCTest
-@testable import RemoteAccessCore
+@testable import RothwireCore
 
 struct HealthySystem {
     let runner: FakeCommandRunner
     let runtime: WireGuardRuntime
     let state: DesiredState
-    let paths: RemoteAccessPaths
+    let paths: RothwirePaths
 }
 
 func makeHealthySystem(state initial: DesiredState = makeTestState()) -> HealthySystem {
@@ -45,12 +45,7 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
     runner.stub("/bin/launchctl", result: CommandResult(exitCode: 0))
     runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
                       "\"com.apple.screensharing\" => enabled\n\"com.openssh.sshd\" => enabled\n")
-    runner.stub(match: { exec, args in
-        exec == "/bin/launchctl" && args == ["print", "system/dev.freeside.wireguard-helper"]
-    }, result: CommandResult(exitCode: 113, stderr: "Could not find service"))
-    runner.stub(match: { exec, args in
-        exec == "/bin/launchctl" && args == ["print", "system/local.sshd.wireguard"]
-    }, result: CommandResult(exitCode: 113, stderr: "Could not find service"))
+    runner.stubOutput("/bin/launchctl", ["list"], "PID\tStatus\tLabel\n123\t0\tdev.r0the.rothwire.serverd\n")
 
     let lsofHeader = "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\n"
     runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
@@ -105,7 +100,7 @@ final class CheckEvaluatorTests: XCTestCase {
                          "vnc.service", "vnc.listen", "vnc.users", "vnc.display",
                          "wg.tools", "wg.interface", "wg.config", "wg.port", "wg.endpoint",
                          "macos.sleep", "macos.autorestart", "macos.womp", "macos.firewall", "macos.filevault", "macos.updates",
-                         "system.conflict.freeside-helper", "system.conflict.sshd-wireguard", "system.conflict.wireguard"] {
+                         "system.conflict.services", "system.conflict.wireguard"] {
             XCTAssertTrue(ids.contains(expected), "Check fehlt: \(expected)")
         }
         XCTAssertEqual(results.first { $0.id == "ssh.service" }?.state, .ok)
@@ -154,7 +149,7 @@ final class CheckEvaluatorTests: XCTestCase {
         XCTAssertFalse(featureChecks.isEmpty)
         XCTAssertTrue(featureChecks.allSatisfy { $0.state == .disabled })
         XCTAssertEqual(results.first { $0.id == "macos.sleep" }?.state, .disabled)
-        XCTAssertEqual(results.first { $0.id == "system.conflict.freeside-helper" }?.state, .ok)
+        XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.state, .ok)
     }
 
     func testWireGuardTunnelDown() {
@@ -194,18 +189,18 @@ final class CheckEvaluatorTests: XCTestCase {
 
     func testConflictChecksWarnAboutForeignInstallations() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags(wireguard: true)))
-        system.runner.stub("/bin/launchctl", ["print", "system/dev.freeside.wireguard-helper"],
-                           result: CommandResult(exitCode: 0, stdout: "running\n"))
-        system.runner.stub("/bin/launchctl", ["print", "system/local.sshd.wireguard"],
-                           result: CommandResult(exitCode: 0, stdout: "running\n"))
+        system.runner.stubOutput("/bin/launchctl", ["list"],
+                                 "PID\tStatus\tLabel\n123\t0\tdev.r0the.rothwire.serverd\n-\t0\tdev.example.wireguard-helper\n-\t0\tlocal.sshd.wireguard\n")
         system.runner.stubOutput("/bin/ps", ["-axo", "pid=,command="],
                                  "345 /Library/PrivilegedHelperTools/other/wireguard-go utun\n")
         writeFile(system.paths.runDirectory.appendingPathComponent("utun5.sock"), "")
         let evaluator = CheckEvaluator(paths: system.paths)
         let results = evaluator.evaluate(state: system.state, runner: system.runner, runtime: system.runtime, isRoot: false)
         byID(results) { id in
-            XCTAssertEqual(id["system.conflict.freeside-helper"]?.state, .warning)
-            XCTAssertEqual(id["system.conflict.sshd-wireguard"]?.state, .warning)
+            XCTAssertEqual(id["system.conflict.services"]?.state, .warning)
+            XCTAssertTrue(id["system.conflict.services"]?.actual.contains("dev.example.wireguard-helper") ?? false)
+            XCTAssertTrue(id["system.conflict.services"]?.actual.contains("local.sshd.wireguard") ?? false)
+            XCTAssertFalse(id["system.conflict.services"]?.actual.contains("rothwire.serverd") ?? true)
             XCTAssertEqual(id["system.conflict.wireguard"]?.state, .warning)
             XCTAssertTrue(id["system.conflict.wireguard"]?.actual.contains("utun5") ?? false)
         }

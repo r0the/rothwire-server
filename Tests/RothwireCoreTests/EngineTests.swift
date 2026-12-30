@@ -1,5 +1,5 @@
 import XCTest
-@testable import RemoteAccessCore
+@testable import RothwireCore
 
 final class EngineTests: XCTestCase {
     func testEnginePublishesStatusAndAppliesStateChanges() throws {
@@ -62,7 +62,7 @@ final class EngineTests: XCTestCase {
         let status = try XCTUnwrap(StatusStore(paths: paths).load())
         XCTAssertFalse(status.stateLoaded)
         XCTAssertTrue(status.checks.isEmpty)
-        XCTAssertEqual(status.daemon.version, remoteAccessVersion)
+        XCTAssertEqual(status.daemon.version, rothwireVersion)
     }
 }
 

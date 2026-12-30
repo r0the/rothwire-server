@@ -1,9 +1,9 @@
 import Foundation
 
-/// Main loop of `remote-accessd`: watches the desired state, reconciles system
+/// Main loop of `rothwire-serverd`: watches the desired state, reconciles system
 /// settings, supervises the WireGuard tunnel and publishes a status snapshot.
 public final class DaemonEngine {
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
     public let tools: ToolPaths
     public let stateStore: StateStore
     public let statusStore: StatusStore
@@ -30,7 +30,7 @@ public final class DaemonEngine {
     private let stopLock = NSLock()
 
     public init(
-        paths: RemoteAccessPaths,
+        paths: RothwirePaths,
         tools: ToolPaths? = nil,
         runner: CommandRunning = ProcessCommandRunner(),
         checkInterval: TimeInterval = 5,
@@ -188,7 +188,7 @@ public final class DaemonEngine {
         let snapshot = StatusSnapshot(
             generatedAt: now,
             daemon: DaemonInfo(
-                version: remoteAccessVersion,
+                version: rothwireVersion,
                 pid: getpid(),
                 startedAt: startedAt,
                 checkInterval: checkInterval
@@ -203,7 +203,7 @@ public final class DaemonEngine {
         do {
             try statusStore.save(snapshot)
         } catch {
-            fputs("remote-accessd: could not write status: \(error.localizedDescription)\n", stderr)
+            fputs("rothwire-serverd: could not write status: \(error.localizedDescription)\n", stderr)
         }
     }
 }

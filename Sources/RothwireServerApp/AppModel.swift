@@ -1,5 +1,5 @@
 import Foundation
-import RemoteAccessCore
+import RothwireCore
 import SwiftUI
 
 @MainActor
@@ -9,7 +9,7 @@ final class AppModel: ObservableObject {
     @Published var status: StatusSnapshot?
     @Published var saveError: String?
 
-    let paths = RemoteAccessPaths.default()
+    let paths = RothwirePaths.default()
     private var timer: Timer?
     private var stateModDate: Date?
 

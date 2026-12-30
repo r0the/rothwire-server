@@ -2,9 +2,9 @@ import Foundation
 
 /// Reads and writes the desired state (JSON, `0600`, owned by the user).
 public struct StateStore: Sendable {
-    public let paths: RemoteAccessPaths
+    public let paths: RothwirePaths
 
-    public init(paths: RemoteAccessPaths) {
+    public init(paths: RothwirePaths) {
         self.paths = paths
     }
 

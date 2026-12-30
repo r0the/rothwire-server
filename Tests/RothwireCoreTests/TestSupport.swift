@@ -1,6 +1,6 @@
 import Foundation
 import XCTest
-@testable import RemoteAccessCore
+@testable import RothwireCore
 
 final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
     struct Stub {
@@ -62,11 +62,11 @@ final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
     }
 }
 
-func makeTempPaths() -> RemoteAccessPaths {
+func makeTempPaths() -> RothwirePaths {
     let base = URL(fileURLWithPath: NSTemporaryDirectory())
         .appendingPathComponent("ra-tests-\(UUID().uuidString)", isDirectory: true)
     try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
-    return RemoteAccessPaths(
+    return RothwirePaths(
         stateDirectory: base.appendingPathComponent("state", isDirectory: true),
         statusDirectory: base.appendingPathComponent("status", isDirectory: true),
         toolsDirectory: base.appendingPathComponent("tools", isDirectory: true),
