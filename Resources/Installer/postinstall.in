@@ -119,9 +119,19 @@ chmod 644 "$PLIST" || fail "could not set launchd plist permissions"
 start_service || fail "new daemon could not be started"
 
 # Verify the migrated state through the API before removing the old installation.
+# launchd can return before the API socket is ready, so use a bounded wait.
 if [ -f "$STATE_DIR/state.json" ]; then
-    /usr/bin/sudo -u "$USER_NAME" "$CLI" peer list >/dev/null 2>&1 \
-        || fail "migrated state could not be loaded through the daemon API"
+    verified=false
+    i=0
+    while [ "$i" -lt 10 ]; do
+        if /usr/bin/sudo -u "$USER_NAME" "$CLI" peer list >/dev/null 2>&1; then
+            verified=true
+            break
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    [ "$verified" = true ] || fail "migrated state could not be loaded through the daemon API"
 else
     # First-time setup through the daemon API, with a bounded readiness wait.
     i=0
