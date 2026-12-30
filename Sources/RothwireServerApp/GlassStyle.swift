@@ -57,6 +57,24 @@ extension View {
     }
 }
 
+/// Shared metrics so action buttons (sidebar action, dialog actions) have the same size.
+enum ActionButtonMetrics {
+    static let height: CGFloat = 30
+    static let dialogWidth: CGFloat = 190
+}
+
+extension View {
+    /// Equal height and optional fixed width for action buttons; apply to the
+    /// button label before `.glassButton(...)`.
+    func actionButtonLabel(width: CGFloat? = nil) -> some View {
+        self
+            .lineLimit(1)
+            .minimumScaleFactor(0.9)
+            .frame(minHeight: ActionButtonMetrics.height)
+            .frame(width: width, alignment: .center)
+    }
+}
+
 // MARK: - Background
 
 struct AppBackground: View {

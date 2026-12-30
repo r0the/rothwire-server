@@ -225,9 +225,8 @@ struct SidebarView: View {
                 model.triggerReconcile()
             } label: {
                 Label("Jetzt prüfen & reparieren", systemImage: "arrow.clockwise")
+                    .actionButtonLabel()
                     .frame(maxWidth: .infinity)
-                    .lineLimit(1)
-                    .minimumScaleFactor(0.85)
             }
             .glassButton(prominent: true)
             .disabled(model.state == nil)
@@ -705,8 +704,8 @@ struct ClientRow: View {
     }
 }
 
-/// Client details. The configuration contains the client's private key and is
-/// never displayed in the UI – it can only be written to a file.
+/// Client details. The QR code encodes the configuration including the client's
+/// private key; the plain-text configuration is never shown.
 struct ClientDetailSheet: View {
     @EnvironmentObject private var model: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -715,19 +714,27 @@ struct ClientDetailSheet: View {
     @State private var confirmDelete = false
 
     var body: some View {
+        let conf = model.clientConf(for: peer)
         VStack(alignment: .leading, spacing: 16) {
-            HStack(alignment: .top, spacing: 12) {
-                Image(systemName: "laptopcomputer")
-                    .font(.system(size: 20, weight: .semibold))
-                    .foregroundStyle(Color.accentColor)
-                    .frame(width: 40, height: 40)
-                    .background(
-                        RoundedRectangle(cornerRadius: 12, style: .continuous)
-                            .fill(Color.accentColor.opacity(0.16))
-                    )
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 16) {
+                if let image = QRCode.image(from: conf) {
+                    Image(nsImage: image)
+                        .interpolation(.none)
+                        .resizable()
+                        .frame(width: 170, height: 170)
+                        .padding(8)
+                        .background(
+                            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                                .fill(Color.white)
+                        )
+                }
+                VStack(alignment: .leading, spacing: 6) {
                     Text(peer.name).font(.title2.bold())
                     Text("WireGuard-Client").font(.callout).foregroundStyle(.secondary)
+                    Text("Mit der offiziellen WireGuard-App per QR-Code importieren oder die .conf-Datei sichern.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
             }
@@ -771,26 +778,33 @@ struct ClientDetailSheet: View {
                     saveConfiguration()
                 } label: {
                     Label("Konfiguration sichern…", systemImage: "square.and.arrow.down")
+                        .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
                 .glassButton(prominent: true)
                 Button(role: .destructive) {
                     confirmDelete = true
                 } label: {
                     Label("Entfernen", systemImage: "trash")
+                        .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
                 .glassButton()
                 .tint(.red)
-                Spacer()
-                Button("Schliessen") { dismiss() }
-                    .glassButton()
+                Spacer(minLength: 0)
+                Button {
+                    dismiss()
+                } label: {
+                    Label("Schliessen", systemImage: "xmark")
+                        .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
+                }
+                .glassButton()
             }
-            Text("Die Konfiguration enthält den privaten Schlüssel des Clients und wird nur in eine Datei geschrieben, nie in der App angezeigt.")
+            Text("QR-Code und Konfiguration enthalten den privaten Schlüssel des Clients – nicht weitergeben. Der Klartext der Konfiguration wird nicht angezeigt; „Konfiguration sichern…“ schreibt die .conf-Datei.")
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(22)
-        .frame(width: 580)
+        .frame(width: 690)
         .confirmationDialog("Client „\(peer.name)“ entfernen?", isPresented: $confirmDelete) {
             Button("Entfernen", role: .destructive) {
                 model.removePeer(peer)
