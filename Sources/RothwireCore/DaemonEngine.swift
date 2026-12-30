@@ -444,37 +444,89 @@ public final class DaemonEngine {
     private func loadStateIfChanged(now: Date) {
         let fm = FileManager.default
         let url = paths.stateFileURL
-        guard let data = fm.contents(atPath: url.path) else {
-            if state != nil || stateData != nil {
+        guard fm.fileExists(atPath: url.path) else {
+            let hadState = state != nil || stateData != nil || stateError != nil
+            if hadState {
+                let previous = state
                 state = nil
                 stateData = nil
                 stateModDate = nil
                 stateError = nil
-                addEvent("Zustandsdatei entfernt – alle Features aus", now: now)
                 lastReconcileAt = nil
                 lastCheckAt = nil
                 cachedChecks.removeAll()
+                addEvent("Zustandsdatei entfernt – alle Features deaktiviert", now: now)
+                applyDisabledState(now: now, previous: previous)
             }
             return
         }
         let modDate = (try? fm.attributesOfItem(atPath: url.path))?[.modificationDate] as? Date
-        let isNew = data != stateData || modDate != stateModDate
-        guard isNew else { return }
-        stateData = data
-        stateModDate = modDate
         do {
-            let decoded = try StateStore.decode(data)
-            let valid = try decoded.validated()
-            state = valid
-            stateError = nil
-            lastReconcileAt = nil
-            lastCheckAt = nil
-            cachedChecks.removeAll()
-            addEvent("Zustand geladen (SSH \(onOff(valid.features.ssh)), VNC \(onOff(valid.features.vnc)), WireGuard \(onOff(valid.features.wireguard)))", now: now)
+            let data = try Data(contentsOf: url)
+            let isNew = data != stateData || modDate != stateModDate
+            guard isNew else { return }
+            stateData = data
+            stateModDate = modDate
+            do {
+                let decoded = try StateStore.decode(data)
+                let valid = try decoded.validated()
+                state = valid
+                stateError = nil
+                lastReconcileAt = nil
+                lastCheckAt = nil
+                cachedChecks.removeAll()
+                addEvent("Zustand geladen (SSH \(onOff(valid.features.ssh)), VNC \(onOff(valid.features.vnc)), WireGuard \(onOff(valid.features.wireguard)))", now: now)
+            } catch {
+                let previous = state
+                state = nil
+                stateError = error.localizedDescription
+                addEvent("Zustand ungültig – alle Features deaktiviert: \(error.localizedDescription)", now: now, isError: true)
+                applyDisabledState(now: now, previous: previous)
+            }
         } catch {
-            stateError = error.localizedDescription
-            addEvent("Zustand ungültig: \(error.localizedDescription)", now: now, isError: true)
+            // A temporary read/permission error is reported without discarding
+            // the last known good state. A confirmed missing file is handled above.
+            stateError = "Zustandsdatei nicht lesbar: \(error.localizedDescription)"
+            addEvent(stateError!, now: now, isError: true)
         }
+    }
+
+    /// Applies an explicit all-off state when the desired state cannot be used.
+    private func applyDisabledState(now: Date, previous: DesiredState?) {
+        var disabled = previous ?? DesiredState(
+            features: FeatureFlags(),
+            users: [],
+            wireguard: WireGuardSettings(privateKey: ""),
+            peers: []
+        )
+        disabled.features = FeatureFlags()
+        disabled.dynDNS.enabled = false
+
+        let wireGuardOutcome = supervisor.tick(state: disabled)
+        record(wireGuardOutcome, now: now)
+        let outcome = reconciler.reconcile(state: disabled, runner: runner)
+        record(outcome, now: now)
+        lastReconcileAt = now
+        latestReconcile = ReconcileInfo(
+            at: now,
+            changes: wireGuardOutcome.changes + outcome.changes,
+            errors: wireGuardOutcome.errors + outcome.errors
+        )
+        lastRuntime = supervisor.refreshRuntime()
+        currentChecks = evaluator.evaluate(
+            state: disabled,
+            runner: runner,
+            runtime: lastRuntime,
+            wireguardLastError: supervisor.lastError,
+            endpoint: nil,
+            dyndns: nil,
+            isRoot: geteuid() == 0,
+            now: now
+        )
+        lastCheckAt = now
+        lastResolvedEndpoint = nil
+        cachedChecks.removeAll()
+        writeStatus(now: now)
     }
 
     private func onOff(_ value: Bool) -> String { value ? "an" : "aus" }

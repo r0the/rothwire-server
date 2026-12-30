@@ -60,8 +60,26 @@ final class EngineTests: XCTestCase {
         engine.tick(now: Date().addingTimeInterval(1))
         let status = try XCTUnwrap(statusStore.load())
         XCTAssertNotNil(status.stateError)
-        // Last known good state stays active.
-        XCTAssertTrue(status.stateLoaded)
+        // Invalid desired state fails closed instead of keeping old access active.
+        XCTAssertFalse(status.stateLoaded)
+    }
+
+    func testEngineMissingStateDisablesManagedFeatures() throws {
+        let system = makeHealthySystem(
+            state: makeTestState(features: FeatureFlags(ssh: true, wireguard: true), users: ["alice"])
+        )
+        let paths = system.paths
+        try StateStore(paths: paths).save(system.state)
+        let engine = DaemonEngine(paths: paths, runner: system.runner, checkInterval: 1)
+        engine.tick()
+        XCTAssertTrue(FileManager.default.fileExists(atPath: paths.sshDropInURL.path))
+
+        try FileManager.default.removeItem(at: paths.stateFileURL)
+        engine.tick(now: Date().addingTimeInterval(1))
+        let status = try XCTUnwrap(StatusStore(paths: paths).load())
+        XCTAssertFalse(status.stateLoaded)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.sshDropInURL.path))
+        XCTAssertFalse(FileManager.default.fileExists(atPath: paths.wireguardConfigURL.path))
     }
 
     func testEngineProbesPublicEndpointAndPublishesIt() throws {
