@@ -217,8 +217,34 @@ public struct SystemToolkit: Sendable {
     public static let screenSharingACLGroup = "com.apple.access_screensharing"
 
     /// macOS creates this group only when Screen Sharing is limited to specific users.
+    public func screenSharingACLGroupStatus() -> (exists: Bool?, error: String?) {
+        let result = runner.run(
+            "/usr/bin/dscl",
+            [".", "-read", "/Groups/\(SystemToolkit.screenSharingACLGroup)", "RecordName"],
+            timeout: 5
+        )
+        if result.ok { return (true, nil) }
+        let output = result.combinedOutput.lowercased()
+        if result.exitCode == 1 && (output.contains("not found") || output.contains("does not exist") || output.contains("unable to find")) {
+            return (false, nil)
+        }
+        return (nil, result.combinedOutput)
+    }
+
     public func screenSharingACLGroupExists() -> Bool {
-        runner.run("/usr/bin/dscl", [".", "-read", "/Groups/\(SystemToolkit.screenSharingACLGroup)", "RecordName"], timeout: 5).ok
+        screenSharingACLGroupStatus().exists == true
+    }
+
+    /// Returns the current local group membership, or nil when it cannot be read.
+    public func screenSharingACLMembers() -> [String]? {
+        let result = runner.run(
+            "/usr/bin/dscl",
+            [".", "-read", "/Groups/\(SystemToolkit.screenSharingACLGroup)", "GroupMembership"],
+            timeout: 5
+        )
+        guard result.ok, let range = result.stdout.range(of: "GroupMembership:") else { return nil }
+        let rest = result.stdout[range.upperBound...]
+        return rest.split(whereSeparator: { $0.isWhitespace || $0.isNewline }).map(String.init)
     }
 
     // MARK: - Energy and security settings

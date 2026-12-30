@@ -97,6 +97,7 @@ final class ReconcilerTests: XCTestCase {
         runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"], "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nlaunchd 1 root 6u IPv6 0x2 0t0 TCP *:5900 (LISTEN)\n")
         runner.stub("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "RecordName"],
                     result: CommandResult(exitCode: 0, stdout: "RecordName: com.apple.access_screensharing\n"))
+        runner.stubOutput("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "GroupMembership"], "GroupMembership: bob charlie\n")
         runner.stubOutput("/usr/bin/id", ["-Gn", "alice"], "staff\n")
         runner.stubOutput("/usr/bin/id", ["-Gn", "bob"], "staff com.apple.access_screensharing\n")
         runner.stub("/usr/sbin/dseditgroup", result: CommandResult(exitCode: 0))
@@ -111,6 +112,8 @@ final class ReconcilerTests: XCTestCase {
         XCTAssertTrue(outcome.changes.contains("Energieeinstellungen angepasst: sleep 0 autorestart 1 womp 1"), "\(outcome.changes)")
         XCTAssertTrue(outcome.changes.contains("Firewall eingeschaltet"), "\(outcome.changes)")
         XCTAssertTrue(runner.didRun("/usr/sbin/dseditgroup", containing: "-a alice -t user com.apple.access_screensharing"))
+        XCTAssertTrue(runner.didRun("/usr/sbin/dseditgroup", containing: "-o delete -t user charlie com.apple.access_screensharing"))
+        XCTAssertTrue(outcome.changes.contains("Bildschirmfreigabe-Zugriff für charlie entfernt"), "\(outcome.changes)")
         XCTAssertFalse(runner.didRun("/usr/sbin/dseditgroup", containing: "bob"))
         XCTAssertTrue(runner.didRun("/usr/bin/pmset", containing: "-a sleep 0 autorestart 1 womp 1"))
         XCTAssertTrue(runner.didRun("/usr/libexec/ApplicationFirewall/socketfilterfw", containing: "--setglobalstate on"))

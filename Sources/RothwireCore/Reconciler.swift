@@ -156,18 +156,53 @@ public struct Reconciler: Sendable {
                     out.errors.append("Bildschirmfreigabe konnte nicht gestartet werden. Ggf. in den Systemeinstellungen → Allgemein → Freigaben einschalten.")
                 }
             }
-            if t.screenSharingACLGroupExists() {
-                for user in state.users where !t.user(user, isInGroup: SystemToolkit.screenSharingACLGroup) {
-                    let r = runner.run(
-                        "/usr/sbin/dseditgroup",
-                        ["-o", "edit", "-a", user, "-t", "user", SystemToolkit.screenSharingACLGroup],
-                        timeout: 10
-                    )
-                    if r.ok {
-                        out.changes.append("Bildschirmfreigabe-Zugriff für \(user) ergänzt")
-                    } else {
-                        out.errors.append("Bildschirmfreigabe-Zugriff für \(user) konnte nicht ergänzt werden: \(r.combinedOutput)")
-                    }
+            let group = SystemToolkit.screenSharingACLGroup
+            let status = t.screenSharingACLGroupStatus()
+            if status.exists == nil {
+                out.errors.append("Bildschirmfreigabe-ACL konnte nicht geprüft werden: \(status.error ?? "unbekannter Fehler")")
+                return out
+            }
+            if status.exists == false {
+                let result = runner.run(
+                    "/usr/sbin/dseditgroup",
+                    ["-o", "create", "-t", "group", group],
+                    timeout: 10
+                )
+                if result.ok {
+                    out.changes.append("Bildschirmfreigabe-ACL-Gruppe erstellt")
+                } else {
+                    out.errors.append("Bildschirmfreigabe-ACL-Gruppe konnte nicht erstellt werden: \(result.combinedOutput)")
+                    return out
+                }
+            }
+            guard let members = t.screenSharingACLMembers() else {
+                out.errors.append("Bildschirmfreigabe-ACL-Mitglieder konnten nicht gelesen werden")
+                return out
+            }
+            let desired = Set(state.users)
+            let current = Set(members)
+            for user in state.users where !current.contains(user) {
+                let result = runner.run(
+                    "/usr/sbin/dseditgroup",
+                    ["-o", "edit", "-a", user, "-t", "user", group],
+                    timeout: 10
+                )
+                if result.ok {
+                    out.changes.append("Bildschirmfreigabe-Zugriff für \(user) ergänzt")
+                } else {
+                    out.errors.append("Bildschirmfreigabe-Zugriff für \(user) konnte nicht ergänzt werden: \(result.combinedOutput)")
+                }
+            }
+            for member in members where !desired.contains(member) {
+                let result = runner.run(
+                    "/usr/sbin/dseditgroup",
+                    ["-o", "delete", "-t", "user", member, group],
+                    timeout: 10
+                )
+                if result.ok {
+                    out.changes.append("Bildschirmfreigabe-Zugriff für \(member) entfernt")
+                } else {
+                    out.errors.append("Bildschirmfreigabe-Zugriff für \(member) konnte nicht entfernt werden: \(result.combinedOutput)")
                 }
             }
         } else {

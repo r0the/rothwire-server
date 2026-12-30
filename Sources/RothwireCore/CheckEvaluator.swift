@@ -296,23 +296,39 @@ public struct CheckEvaluator: Sendable {
                             hint: listening ? "Bildschirmfreigabe wird deaktiviert." : nil, canFix: listening))
         }
 
-        // User ACL: macOS only creates the group when access is restricted.
-        if !t.screenSharingACLGroupExists() {
-            out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .ok,
+        // User ACL: access must exactly match the configured users.
+        let aclStatus = t.screenSharingACLGroupStatus()
+        if aclStatus.exists == nil {
+            out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .error,
                             desired: "Zugriff für \(state.users.joined(separator: ", "))",
-                            actual: "Alle Benutzer zugelassen (keine Einschränkungsgruppe)"))
-        } else {
-            let missing = state.users.filter { !t.user($0, isInGroup: SystemToolkit.screenSharingACLGroup) }
-            if missing.isEmpty {
+                            actual: "nicht prüfbar: \(aclStatus.error ?? "unbekannter Fehler")",
+                            hint: "ACL-Prüfung wiederholen.", canFix: false))
+        } else if aclStatus.exists == false {
+            out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .error,
+                            desired: "Zugriff für \(state.users.joined(separator: ", "))",
+                            actual: "keine Einschränkungsgruppe",
+                            hint: "ACL-Gruppe wird erstellt.", canFix: true))
+        } else if let members = t.screenSharingACLMembers() {
+            let missing = state.users.filter { !members.contains($0) }
+            let extra = members.filter { !state.users.contains($0) }
+            if missing.isEmpty && extra.isEmpty {
                 out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .ok,
                                 desired: "Zugriff für \(state.users.joined(separator: ", "))",
                                 actual: "Zugriff für \(state.users.joined(separator: ", "))"))
             } else {
+                var problems: [String] = []
+                if !missing.isEmpty { problems.append("fehlt: \(missing.joined(separator: ", "))") }
+                if !extra.isEmpty { problems.append("zusätzlich: \(extra.joined(separator: ", "))") }
                 out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .error,
                                 desired: "Zugriff für \(state.users.joined(separator: ", "))",
-                                actual: "kein Zugriff: \(missing.joined(separator: ", "))",
-                                hint: "Benutzer wird zur Gruppe \(SystemToolkit.screenSharingACLGroup) hinzugefügt.", canFix: true))
+                                actual: problems.joined(separator: ", "),
+                                hint: "ACL-Mitgliedschaft wird an den Sollzustand angeglichen.", canFix: true))
             }
+        } else {
+            out.append(make("vnc.users", "VNC", "VNC-Zugriff", feature: .vnc, state: .error,
+                            desired: "Zugriff für \(state.users.joined(separator: ", "))",
+                            actual: "ACL-Mitgliedschaft nicht lesbar",
+                            hint: "ACL-Prüfung wiederholen.", canFix: false))
         }
 
         if let displays = t.displayCount() {

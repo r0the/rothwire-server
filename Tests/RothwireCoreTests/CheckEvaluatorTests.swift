@@ -44,6 +44,8 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
     }
     runner.stub("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "RecordName"],
                 result: CommandResult(exitCode: 0, stdout: "RecordName: com.apple.access_screensharing\n"))
+    runner.stubOutput("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "GroupMembership"],
+                      "GroupMembership: \(state.users.joined(separator: " "))\n")
 
     runner.stub("/bin/launchctl", result: CommandResult(exitCode: 0))
     runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
@@ -117,6 +119,27 @@ final class CheckEvaluatorTests: XCTestCase {
         XCTAssertEqual(results.first { $0.id.hasPrefix("wg.peer.") }?.title, "Client iPhone")
         XCTAssertEqual(results.first { $0.id == "opencode.service" }?.state, .ok)
         XCTAssertEqual(results.first { $0.id == "opencode.port" }?.state, .ok)
+    }
+
+    func testVNCAclDetectsExtraMembers() {
+        let system = makeHealthySystem()
+        system.runner.stubOutput("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "GroupMembership"],
+                                  "GroupMembership: alice bob charlie\n")
+        let results = CheckEvaluator(paths: system.paths).evaluate(
+            state: system.state, runner: system.runner, runtime: system.runtime, isRoot: false
+        )
+        XCTAssertEqual(results.first { $0.id == "vnc.users" }?.state, .error)
+        XCTAssertTrue(results.first { $0.id == "vnc.users" }?.actual.contains("charlie") == true)
+    }
+
+    func testVNCAclMissingGroupIsError() {
+        let system = makeHealthySystem()
+        system.runner.stub("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "RecordName"],
+                           result: CommandResult(exitCode: 1, stderr: "not found"))
+        let results = CheckEvaluator(paths: system.paths).evaluate(
+            state: system.state, runner: system.runner, runtime: system.runtime, isRoot: false
+        )
+        XCTAssertEqual(results.first { $0.id == "vnc.users" }?.state, .error)
     }
 
     func testOpenCodeMonitoringDetectsStoppedService() {
@@ -337,6 +360,7 @@ final class CheckEvaluatorTests: XCTestCase {
     func testUserAccessProblems() {
         let system = makeHealthySystem()
         system.runner.stubOutput("/usr/bin/id", ["-Gn", "bob"], "staff\n")
+        system.runner.stubOutput("/usr/bin/dscl", [".", "-read", "/Groups/com.apple.access_screensharing", "GroupMembership"], "GroupMembership: alice\n")
         system.runner.stub("/usr/bin/dscl", [".", "-read", "/Users/alice", "NFSHomeDirectory"],
                            result: CommandResult(exitCode: 1, stderr: "no user"))
         let evaluator = CheckEvaluator(paths: system.paths)
