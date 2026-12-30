@@ -62,6 +62,24 @@ final class PublicEndpointProbeTests: XCTestCase {
         XCTAssertTrue(silent.didRun("/bin/sh", containing: "check-host.net"))
     }
 
+    func testReachabilityProbeAcceptsRouterForwardedLocalDestination() {
+        let runner = FakeCommandRunner()
+        runner.stub("/bin/sh", result: CommandResult(
+            exitCode: 0,
+            stdout: "IP 81.6.41.187.41234 > 192.168.50.10.51820: UDP, length 12\n"
+        ))
+        let probe = PublicEndpointProbe(runner: runner)
+        let result = probe.probePublicReachability(
+            publicIP: "198.51.100.23",
+            port: 51820,
+            interface: "en0",
+            localIP: "192.168.50.10"
+        )
+        XCTAssertTrue(result.reachable)
+        XCTAssertTrue(runner.didRun("/bin/sh", containing: "dst host 198.51.100.23"))
+        XCTAssertTrue(runner.didRun("/bin/sh", containing: "dst host 192.168.50.10"))
+    }
+
     func testReachabilityRequiresSuccessfulProbeAndMatchingDestination() {
         let runner = FakeCommandRunner()
         runner.stub("/bin/sh", result: CommandResult(
@@ -80,6 +98,12 @@ final class PublicEndpointProbeTests: XCTestCase {
         let probe = PublicEndpointProbe(runner: runner)
         XCTAssertFalse(probe.probePublicReachability(publicIP: "192.168.1.5", port: 51820, interface: "en0").reachable)
         XCTAssertFalse(probe.probePublicReachability(publicIP: "198.51.100.23", port: 51820, interface: "en0; rm -rf /").reachable)
+        XCTAssertFalse(probe.probePublicReachability(
+            publicIP: "198.51.100.23",
+            port: 51820,
+            interface: "en0",
+            localIP: "192.168.50.10; rm -rf /"
+        ).reachable)
         XCTAssertTrue(runner.invocations.isEmpty)
     }
 }

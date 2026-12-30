@@ -24,10 +24,11 @@ public struct DaemonAPIClient {
     public func setState(
         _ state: DesiredState,
         expectedRevision: String?,
-        createOnly: Bool = false
+        createOnly: Bool = false,
+        deferReconcile: Bool = false
     ) throws -> DaemonAPIState {
         let request = DaemonAPIRequest(
-            operation: .setState,
+            operation: deferReconcile ? .setStateDeferred : .setState,
             state: state,
             expectedRevision: expectedRevision,
             createOnly: createOnly

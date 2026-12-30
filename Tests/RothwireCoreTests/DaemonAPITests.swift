@@ -1,6 +1,36 @@
 import Darwin
+import Foundation
 import XCTest
 @testable import RothwireCore
+
+private final class BlockingCommandRunner: CommandRunning, @unchecked Sendable {
+    let base = FakeCommandRunner()
+    let blocked = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    let finished = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var hasBlocked = false
+
+    func run(
+        _ executable: String,
+        _ arguments: [String],
+        input: Data?,
+        timeout: TimeInterval
+    ) -> CommandResult {
+        lock.lock()
+        let shouldBlock = executable == "/usr/sbin/sshd" && !hasBlocked
+        if shouldBlock { hasBlocked = true }
+        lock.unlock()
+        if shouldBlock {
+            blocked.signal()
+            release.wait()
+            let result = base.run(executable, arguments, input: input, timeout: timeout)
+            finished.signal()
+            return result
+        }
+        return base.run(executable, arguments, input: input, timeout: timeout)
+    }
+}
 
 final class DaemonAPITests: XCTestCase {
     func testEngineStateAPIRevisionAndConflict() throws {
@@ -73,6 +103,61 @@ final class DaemonAPITests: XCTestCase {
         XCTAssertTrue(result.exists)
         XCTAssertNil(result.state)
         XCTAssertNotNil(result.error)
+    }
+
+    func testStateAPIDoesNotWaitForRunningEngineTick() throws {
+        let paths = makeTempPaths()
+        let state = makeTestState(features: FeatureFlags(ssh: true), users: ["alice"])
+        try StateStore(paths: paths).save(state)
+        let runner = BlockingCommandRunner()
+        let engine = DaemonEngine(paths: paths, runner: runner, checkInterval: 1)
+        let tickFinished = DispatchSemaphore(value: 0)
+        let apiFinished = DispatchSemaphore(value: 0)
+        defer { runner.release.signal() }
+
+        DispatchQueue.global().async {
+            engine.tick()
+            tickFinished.signal()
+        }
+        XCTAssertEqual(runner.blocked.wait(timeout: .now() + 2), .success)
+
+        DispatchQueue.global().async {
+            _ = engine.apiGetState()
+            apiFinished.signal()
+        }
+        XCTAssertEqual(
+            apiFinished.wait(timeout: .now() + 1),
+            .success,
+            "getState must not wait for the engine lock held by a running tick"
+        )
+
+        runner.release.signal()
+        XCTAssertEqual(tickFinished.wait(timeout: .now() + 5), .success)
+    }
+
+    func testDeferredSetStateReturnsBeforeReconcile() throws {
+        let paths = makeTempPaths()
+        var currentState = makeTestState(features: FeatureFlags(ssh: false), users: ["alice"])
+        try StateStore(paths: paths).save(currentState)
+        let runner = BlockingCommandRunner()
+        let engine = DaemonEngine(paths: paths, runner: runner, checkInterval: 1)
+        let current = engine.apiGetState()
+        currentState.features.ssh = true
+        defer { runner.release.signal() }
+
+        let start = Date()
+        let updated = try engine.apiSetState(
+            currentState,
+            expectedRevision: current.revision,
+            createOnly: false,
+            deferReconcile: true
+        )
+        XCTAssertLessThan(Date().timeIntervalSince(start), 1.0)
+        XCTAssertEqual(updated.state?.features.ssh, true)
+        XCTAssertEqual(runner.blocked.wait(timeout: .now() + 2), .success)
+
+        runner.release.signal()
+        XCTAssertEqual(runner.finished.wait(timeout: .now() + 5), .success)
     }
 
     func testSocketRoundTrip() throws {

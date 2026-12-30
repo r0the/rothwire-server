@@ -225,7 +225,7 @@ struct SidebarView: View {
             footer
         }
         .padding(14)
-        .frame(width: 228)
+        .frame(width: 280)
         .frame(maxHeight: .infinity, alignment: .top)
         .glassSurface(cornerRadius: 26)
     }
@@ -487,9 +487,7 @@ struct FeaturePageView: View {
     }
 
     private var pageChecks: [CheckResult] {
-        guard let status = model.status, model.daemonReachable else { return [] }
-        // Per-client checks are shown in the clients list and client dialog instead.
-        let checks = status.checks.filter { $0.feature == feature && !$0.id.hasPrefix("wg.peer.") }
+        let checks = model.checksForPage(feature)
         return enabled ? checks.filter { $0.state != .disabled } : checks
     }
 

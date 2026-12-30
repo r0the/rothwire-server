@@ -2,6 +2,11 @@ import Foundation
 import RothwireCore
 import SwiftUI
 
+private struct StatePollResult: Sendable {
+    let state: DaemonAPIState?
+    let errorMessage: String?
+}
+
 @MainActor
 final class AppModel: ObservableObject {
     @Published var state: DesiredState?
@@ -15,6 +20,13 @@ final class AppModel: ObservableObject {
     private var stateRevision: String?
     private var stateExists = false
     private var apiReachable = false
+    private var stateRequestInFlight = false
+    private var consecutiveAPIFailures = 0
+    private var hasLoadedAPIState = false
+    private var pendingCandidate: DesiredState?
+    private var pendingFeatures: [Feature] = []
+    private var toggleSaveInFlight = false
+    private var statusGenerationAtToggle: Date?
 
     private var apiClient: DaemonAPIClient { DaemonAPIClient() }
     private var statusStore: StatusStore { StatusStore(paths: paths) }
@@ -133,20 +145,59 @@ final class AppModel: ObservableObject {
 
     private func refreshStatus() {
         status = statusStore.load()
+        // Deferred reconciles publish a new snapshot asynchronously. Keep the
+        // optimistic preview until that snapshot arrives.
+        guard !toggleSaveInFlight, pendingCandidate != nil else { return }
+        guard let currentStatus = status else { return }
+        guard currentStatus.generatedAt != statusGenerationAtToggle else { return }
+        pendingCandidate = nil
+        pendingFeatures.removeAll()
+        statusGenerationAtToggle = nil
     }
 
     private func loadStateFromDisk() {
-        do {
-            let result = try apiClient.getState()
-            state = result.state
-            stateRevision = result.revision
-            stateExists = result.exists
-            apiReachable = true
-            stateError = result.error
-        } catch {
-            apiReachable = false
-            stateError = error.localizedDescription
+        guard !stateRequestInFlight else { return }
+        stateRequestInFlight = true
+        Task { @MainActor [weak self] in
+            // Socket I/O must never run on the UI thread. A single slow daemon
+            // tick therefore cannot freeze page navigation or cause a visible
+            // API outage on every polling interval.
+            let result = await Task.detached(priority: .utility) {
+                do {
+                    let state = try DaemonAPIClient().getState()
+                    return StatePollResult(state: state, errorMessage: nil)
+                } catch {
+                    return StatePollResult(state: nil, errorMessage: error.localizedDescription)
+                }
+            }.value
+            guard let self else { return }
+            self.stateRequestInFlight = false
+            self.applyStatePollResult(result)
         }
+    }
+
+    private func applyStatePollResult(_ result: StatePollResult) {
+        guard let apiState = result.state else {
+            consecutiveAPIFailures += 1
+            // Keep the last known good state through short-lived socket
+            // timeouts. Only repeated failures (or the initial connection)
+            // should switch the UI to the unavailable state.
+            if !hasLoadedAPIState || consecutiveAPIFailures >= 3 {
+                apiReachable = false
+                stateError = result.errorMessage
+            }
+            return
+        }
+        consecutiveAPIFailures = 0
+        hasLoadedAPIState = true
+        apiReachable = true
+        // A polling response must not undo an optimistic toggle while its
+        // compare-and-swap save is still running.
+        guard !toggleSaveInFlight, pendingCandidate == nil else { return }
+        state = apiState.state
+        stateRevision = apiState.revision
+        stateExists = apiState.exists
+        stateError = apiState.error
     }
 
     @discardableResult
@@ -171,6 +222,72 @@ final class AppModel: ObservableObject {
             saveError = error.localizedDescription
             loadStateFromDisk()
             return nil
+        }
+    }
+
+    /// Saves toggle changes without blocking the switch. If another toggle
+    /// arrives while a request is running, only the latest candidate is saved
+    /// next, using the revision returned by the previous request.
+    private func queueToggleSave(_ candidate: DesiredState) {
+        if pendingCandidate == nil {
+            statusGenerationAtToggle = status?.generatedAt
+        }
+        pendingCandidate = candidate
+        guard !toggleSaveInFlight else { return }
+        toggleSaveInFlight = true
+        performToggleSave(candidate)
+    }
+
+    private func performToggleSave(_ candidate: DesiredState) {
+        guard apiReachable else {
+            toggleSaveInFlight = false
+            pendingCandidate = nil
+            pendingFeatures.removeAll()
+            statusGenerationAtToggle = nil
+            saveError = "Daemon-API nicht verfügbar"
+            loadStateFromDisk()
+            return
+        }
+        let expectedRevision = stateRevision
+        let createOnly = !stateExists
+        Task { @MainActor [weak self] in
+            let result = await Task.detached(priority: .utility) {
+                do {
+                    let updated = try DaemonAPIClient().setState(
+                        candidate,
+                        expectedRevision: expectedRevision,
+                        createOnly: createOnly,
+                        deferReconcile: true
+                    )
+                    return StatePollResult(state: updated, errorMessage: nil)
+                } catch {
+                    return StatePollResult(state: nil, errorMessage: error.localizedDescription)
+                }
+            }.value
+            guard let self else { return }
+            self.toggleSaveInFlight = false
+            guard let updated = result.state else {
+                self.pendingCandidate = nil
+                self.pendingFeatures.removeAll()
+                self.statusGenerationAtToggle = nil
+                self.saveError = result.errorMessage
+                self.loadStateFromDisk()
+                return
+            }
+            self.consecutiveAPIFailures = 0
+            self.hasLoadedAPIState = true
+            self.apiReachable = true
+            self.stateRevision = updated.revision
+            self.stateExists = updated.exists
+            self.saveError = nil
+            if let pending = self.pendingCandidate, pending != candidate {
+                self.queueToggleSave(pending)
+                return
+            }
+            if self.state != updated.state {
+                self.state = updated.state
+            }
+            self.refreshStatus()
         }
     }
 
@@ -206,13 +323,19 @@ final class AppModel: ObservableObject {
     func setFeature(_ feature: Feature, _ enabled: Bool) {
         guard var candidate = state else { return }
         candidate.features[feature] = enabled
-        _ = saveCandidate(candidate)
+        // Update the published state first so the switch responds immediately.
+        state = candidate
+        if !pendingFeatures.contains(feature) {
+            pendingFeatures.append(feature)
+        }
+        queueToggleSave(candidate)
     }
 
     func setDynDNSEnabled(_ enabled: Bool) {
         guard var candidate = state else { return }
         candidate.dynDNS.enabled = enabled
-        _ = saveCandidate(candidate)
+        state = candidate
+        queueToggleSave(candidate)
     }
 
     func binding(for feature: Feature) -> Binding<Bool> {
@@ -223,11 +346,28 @@ final class AppModel: ObservableObject {
     }
 
     func featureChecks(_ feature: Feature) -> [CheckResult] {
+        checksForDisplay(feature, includeDisabled: false)
+    }
+
+    func checksForPage(_ feature: Feature) -> [CheckResult] {
+        checksForDisplay(feature, includeDisabled: true)
+    }
+
+    private func checksForDisplay(_ feature: Feature, includeDisabled: Bool) -> [CheckResult] {
         guard let status, daemonReachable else { return [] }
-        let checks = status.checks(for: feature)
         // Per-client checks are shown on the clients page, not on the WireGuard page.
-        if feature == .wireguard {
-            return checks.filter { !$0.id.hasPrefix("wg.peer.") }
+        var checks = status.checks.filter {
+            $0.feature == feature && !$0.id.hasPrefix("wg.peer.")
+        }
+        if pendingFeatures.contains(feature), let candidate = pendingCandidate {
+            checks = CheckEvaluator.previewFeatureState(
+                checks: checks,
+                feature: feature,
+                enabled: candidate.features[feature]
+            )
+        }
+        if !includeDisabled {
+            checks = checks.filter { $0.state != .disabled }
         }
         return checks
     }

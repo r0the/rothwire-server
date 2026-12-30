@@ -4,6 +4,7 @@ public enum DaemonAPIOperation: String, Codable, Sendable {
     case ping
     case getState
     case setState
+    case setStateDeferred
     case reconcile
 }
 

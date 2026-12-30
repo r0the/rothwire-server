@@ -270,7 +270,12 @@ public final class DaemonEngine {
             var reachable: Bool?
             var detail: String?
             if let publicIP, let local {
-                let result = probe.probePublicReachability(publicIP: publicIP, port: port, interface: local.interface)
+                let result = probe.probePublicReachability(
+                    publicIP: publicIP,
+                    port: port,
+                    interface: local.interface,
+                    localIP: local.address
+                )
                 reachable = result.reachable
                 detail = result.detail
             } else if publicIP == nil {
@@ -375,12 +380,34 @@ public final class DaemonEngine {
 
     // MARK: - Daemon API
 
+    /// Reads the atomically written state file without waiting for a running
+    /// engine tick. Polling clients must remain responsive while checks or
+    /// reconciles are executing; writes still use the engine lock below.
     public func apiGetState() -> DaemonAPIState {
-        engineLock.lock()
-        defer { engineLock.unlock() }
-        return apiGetStateLocked()
+        let url = paths.stateFileURL
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            return DaemonAPIState(state: nil, revision: nil, exists: false)
+        }
+        do {
+            let data = try Data(contentsOf: url)
+            let decoded = try StateStore.decode(data)
+            let valid = try decoded.validated()
+            return DaemonAPIState(
+                state: valid,
+                revision: StateStore.revision(for: data),
+                exists: true
+            )
+        } catch {
+            return DaemonAPIState(
+                state: nil,
+                revision: nil,
+                exists: true,
+                error: error.localizedDescription
+            )
+        }
     }
 
+    /// Used while holding engineLock for compare-and-swap writes.
     private func apiGetStateLocked() -> DaemonAPIState {
         loadStateIfChanged(now: Date())
         let exists = FileManager.default.fileExists(atPath: paths.stateFileURL.path)
@@ -392,7 +419,8 @@ public final class DaemonEngine {
     public func apiSetState(
         _ candidate: DesiredState,
         expectedRevision: String?,
-        createOnly: Bool
+        createOnly: Bool,
+        deferReconcile: Bool = false
     ) throws -> DaemonAPIState {
         engineLock.lock()
         defer { engineLock.unlock() }
@@ -425,9 +453,16 @@ public final class DaemonEngine {
         lastCheckAt = nil
         cachedChecks.removeAll()
         addEvent("Zustand über API aktualisiert", now: Date())
-        // Reconcile before returning so API clients immediately receive fresh
-        // checks instead of waiting for the next daemon loop iteration.
-        tickLocked(now: Date())
+        if deferReconcile {
+            // The state is already durable. Run the expensive reconcile and
+            // checks in the background so this API response cannot time out.
+            DispatchQueue.global(qos: .utility).async { [weak self] in
+                self?.tick()
+            }
+        } else {
+            // Preserve the synchronous behavior for CLI and existing clients.
+            tickLocked(now: Date())
+        }
         return DaemonAPIState(
             state: valid,
             revision: StateStore.revision(for: data),
@@ -453,14 +488,15 @@ public final class DaemonEngine {
                 return DaemonAPIResponse(ok: true)
             case .getState:
                 return DaemonAPIResponse(ok: true, state: apiGetState())
-            case .setState:
+            case .setState, .setStateDeferred:
                 guard let candidate = request.state else {
                     throw DaemonAPIError.invalidRequest("State fehlt")
                 }
                 let updated = try apiSetState(
                     candidate,
                     expectedRevision: request.expectedRevision,
-                    createOnly: request.createOnly
+                    createOnly: request.createOnly,
+                    deferReconcile: request.operation == .setStateDeferred
                 )
                 return DaemonAPIResponse(ok: true, state: updated)
             case .reconcile:

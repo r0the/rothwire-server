@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version of the whole project. Keep in sync with the VERSION file.
-public let rothwireVersion = "0.6.7"
+public let rothwireVersion = "0.6.12"
 
 public enum Feature: String, Codable, CaseIterable, Sendable {
     case ssh

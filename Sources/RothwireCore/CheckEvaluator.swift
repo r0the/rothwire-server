@@ -850,3 +850,45 @@ private func pathErrno(_ path: String) -> Int32 {
     var info = stat()
     return stat(path, &info) == 0 ? 0 : errno
 }
+
+public extension CheckEvaluator {
+    /// Previews the desired state while a feature change is being saved. The
+    /// actual state remains explicitly unchecked until the daemon publishes a
+    /// fresh snapshot; only the desired values are changed immediately.
+    static func previewFeatureState(
+        checks: [CheckResult],
+        feature: Feature,
+        enabled: Bool
+    ) -> [CheckResult] {
+        checks.map { check in
+            guard check.feature == feature else { return check }
+            var preview = check
+            let isServiceCheck = (feature == .ssh && check.id == "ssh.service")
+                || (feature == .vnc && (check.id == "vnc.service" || check.id == "vnc.listen"))
+            if isServiceCheck {
+                if feature == .ssh {
+                    preview.desired = enabled ? "aktiv, Port 22 lauscht" : "deaktiviert, Port 22 geschlossen"
+                } else if check.id == "vnc.service" {
+                    preview.desired = enabled ? "Dienst aktiviert" : "deaktiviert"
+                } else {
+                    preview.desired = enabled ? "Port 5900 lauscht" : "Port 5900 geschlossen"
+                }
+                preview.state = .info
+                preview.actual = "noch nicht geprüft"
+                preview.hint = nil
+                preview.canFix = false
+                return preview
+            }
+            if enabled {
+                preview.state = .info
+                preview.actual = "noch nicht geprüft"
+            } else {
+                preview.state = .disabled
+                preview.actual = "Feature ist aus"
+            }
+            preview.hint = nil
+            preview.canFix = false
+            return preview
+        }
+    }
+}

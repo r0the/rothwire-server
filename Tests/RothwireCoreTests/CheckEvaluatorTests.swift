@@ -267,6 +267,32 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
+    func testFeatureChangePreviewUpdatesDesiredStatesImmediately() {
+        let system = makeHealthySystem()
+        let checks = CheckEvaluator(paths: system.paths).evaluate(
+            state: system.state,
+            runner: system.runner,
+            runtime: system.runtime,
+            isRoot: false
+        )
+        let disabled = CheckEvaluator.previewFeatureState(checks: checks, feature: .vnc, enabled: false)
+        byID(disabled) { id in
+            XCTAssertEqual(id["vnc.service"]?.desired, "deaktiviert")
+            XCTAssertEqual(id["vnc.service"]?.state, .info)
+            XCTAssertEqual(id["vnc.listen"]?.desired, "Port 5900 geschlossen")
+            XCTAssertEqual(id["vnc.listen"]?.state, .info)
+            XCTAssertEqual(id["vnc.users"]?.state, .disabled)
+        }
+
+        let enabled = CheckEvaluator.previewFeatureState(checks: disabled, feature: .vnc, enabled: true)
+        byID(enabled) { id in
+            XCTAssertEqual(id["vnc.service"]?.desired, "Dienst aktiviert")
+            XCTAssertEqual(id["vnc.listen"]?.desired, "Port 5900 lauscht")
+            XCTAssertEqual(id["vnc.users"]?.state, .info)
+            XCTAssertEqual(id["vnc.users"]?.actual, "noch nicht geprüft")
+        }
+    }
+
     func testWireGuardTunnelDown() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags(wireguard: true)))
         system.runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iUDP"],

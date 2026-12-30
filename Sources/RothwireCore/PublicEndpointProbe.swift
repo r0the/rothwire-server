@@ -96,7 +96,8 @@ public struct PublicEndpointProbe: Sendable {
     public func probePublicReachability(
         publicIP: String,
         port: Int,
-        interface: String
+        interface: String,
+        localIP: String? = nil
     ) -> (reachable: Bool, detail: String) {
         guard Self.isPublicIPv4(publicIP),
               (1...65535).contains(port),
@@ -104,9 +105,18 @@ public struct PublicEndpointProbe: Sendable {
         else {
             return (false, "ungültige Probe-Parameter")
         }
+        var destinationFilter = "dst host \(publicIP)"
+        if let localIP {
+            guard let ip = Cidr4.parseIPv4(localIP) else {
+                return (false, "ungültige Probe-Parameter")
+            }
+            // Router port forwarding normally changes the destination to the
+            // Mac's local address instead of preserving the public address.
+            destinationFilter = "(dst host \(publicIP) or dst host \(Cidr4.formatIPv4(ip)))"
+        }
         let script = """
         cap=$(mktemp "${TMPDIR:-/tmp}/rothwire-wgprobe.XXXXXX") || exit 1
-        /usr/sbin/tcpdump -n -q -t -l -i \(interface) -c 1 'udp and dst host \(publicIP) and dst port \(port) and not src net 192.168.0.0/16 and not src net 10.0.0.0/8 and not src net 172.16.0.0/12' >"$cap" 2>/dev/null &
+        /usr/sbin/tcpdump -n -q -t -l -i \(interface) -c 1 'udp and dst port \(port) and \(destinationFilter) and not src net 192.168.0.0/16 and not src net 10.0.0.0/8 and not src net 172.16.0.0/12' >"$cap" 2>/dev/null &
         tp=$!
         sleep 0.3
         probe_ok=0
