@@ -31,6 +31,16 @@ public final class DaemonEngine {
     private var latestReconcile: ReconcileInfo?
     private var cachedChecks: [String: (Date, CheckResult)] = [:]
     private var lastRuntime: WireGuardRuntime?
+    private struct ProbeOutcome {
+        var local: (interface: String, address: String)?
+        var publicIP: String?
+        var reachable: Bool?
+        var detail: String?
+    }
+
+    private let probeLock = NSLock()
+    private var probeInFlight = false
+    private var pendingProbeOutcome: ProbeOutcome?
     private var probePublicIP: String?
     private var probeLocal: (interface: String, address: String)?
     private var probeReachable: Bool?
@@ -162,43 +172,55 @@ public final class DaemonEngine {
 
     /// Probes public IP, local IP and reachability of the WireGuard port through
     /// the public IP. Runs only when WireGuard is enabled and the interval elapsed
-    /// (or the UDP port changed).
+    /// (or the UDP port changed). The probe itself runs on a background queue so
+    /// status updates and checks never stall while curl/tcpdump are running.
     private func refreshEndpointIfDue(state: DesiredState, now: Date) {
         guard state.features.wireguard else { return }
-        let portChanged = probePort != nil && probePort != state.wireguard.listenPort
-        let due: Bool
-        if probeCheckedAt == nil || portChanged {
-            due = true
-        } else if let probeNextDue {
-            due = now >= probeNextDue
-        } else {
-            due = true
-        }
-        guard due else { return }
+        let port = state.wireguard.listenPort
 
-        let local = endpointProbe.localIPv4()
-        let publicIP = endpointProbe.publicIPv4()
-        probeLocal = local
-        probePublicIP = publicIP
-        probePort = state.wireguard.listenPort
-        probeCheckedAt = now
-        if let publicIP, let local {
-            let outcome = endpointProbe.probePublicReachability(
-                publicIP: publicIP,
-                port: state.wireguard.listenPort,
-                interface: local.interface
-            )
+        probeLock.lock()
+        // Apply a finished background probe on the engine thread.
+        if let outcome = pendingProbeOutcome {
+            pendingProbeOutcome = nil
+            probeLocal = outcome.local
+            probePublicIP = outcome.publicIP
             probeReachable = outcome.reachable
             probeDetail = outcome.detail
-            probeNextDue = now.addingTimeInterval(endpointRefreshInterval)
-        } else if publicIP == nil {
-            probeReachable = nil
-            probeDetail = "öffentliche IP nicht ermittelbar"
-            probeNextDue = now.addingTimeInterval(endpointRetryInterval)
-        } else {
-            probeReachable = nil
-            probeDetail = "lokale IP nicht ermittelbar"
-            probeNextDue = now.addingTimeInterval(endpointRetryInterval)
+            probeCheckedAt = now
+            let succeeded = outcome.publicIP != nil && outcome.local != nil
+            probeNextDue = now.addingTimeInterval(succeeded ? endpointRefreshInterval : endpointRetryInterval)
+        }
+        let portChanged = probePort != nil && probePort != port
+        let due = !probeInFlight
+            && (probeCheckedAt == nil || portChanged || (probeNextDue.map { now >= $0 } ?? true))
+        if due {
+            probeInFlight = true
+            probePort = port
+        }
+        probeLock.unlock()
+        guard due else { return }
+
+        let probe = endpointProbe
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let local = probe.localIPv4()
+            let publicIP = probe.publicIPv4()
+            var reachable: Bool?
+            var detail: String?
+            if let publicIP, let local {
+                let result = probe.probePublicReachability(publicIP: publicIP, port: port, interface: local.interface)
+                reachable = result.reachable
+                detail = result.detail
+            } else if publicIP == nil {
+                detail = "öffentliche IP nicht ermittelbar"
+            } else {
+                detail = "lokale IP nicht ermittelbar"
+            }
+            let outcome = ProbeOutcome(local: local, publicIP: publicIP, reachable: reachable, detail: detail)
+            guard let self else { return }
+            self.probeLock.lock()
+            self.pendingProbeOutcome = outcome
+            self.probeInFlight = false
+            self.probeLock.unlock()
         }
     }
 

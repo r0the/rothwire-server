@@ -103,3 +103,23 @@ func makeTestState(features: FeatureFlags = FeatureFlags(ssh: true, vnc: true, w
     }
     return state
 }
+
+/// Forwards to a base runner and delays matching commands, to simulate slow probes.
+final class DelayedCommandRunner: CommandRunning, @unchecked Sendable {
+    let base: FakeCommandRunner
+    let delay: TimeInterval
+    let matches: (String, [String]) -> Bool
+
+    init(base: FakeCommandRunner, delay: TimeInterval, matches: @escaping (String, [String]) -> Bool) {
+        self.base = base
+        self.delay = delay
+        self.matches = matches
+    }
+
+    func run(_ executable: String, _ arguments: [String], input: Data?, timeout: TimeInterval) -> CommandResult {
+        if matches(executable, arguments) {
+            usleep(useconds_t(delay * 1_000_000))
+        }
+        return base.run(executable, arguments, input: input, timeout: timeout)
+    }
+}

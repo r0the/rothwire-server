@@ -72,15 +72,64 @@ final class EngineTests: XCTestCase {
         ))
 
         let engine = DaemonEngine(paths: paths, runner: runner, checkInterval: 1)
-        engine.tick()
+        // The probe runs asynchronously; tick until the result is published.
+        var tickNow = Date()
+        var status: StatusSnapshot?
+        let deadline = Date().addingTimeInterval(3)
+        while Date() < deadline {
+            engine.tick(now: tickNow)
+            status = StatusStore(paths: paths).load()
+            if status?.endpoint?.publicReachable == true,
+               status?.check(id: "wg.endpoint")?.actual.contains("öffentliche IP") == true {
+                break
+            }
+            usleep(20_000)
+            tickNow = tickNow.addingTimeInterval(1.1)
+        }
 
-        let status = try XCTUnwrap(StatusStore(paths: paths).load())
-        XCTAssertEqual(status.endpoint?.publicIP, "198.51.100.23")
-        XCTAssertEqual(status.endpoint?.localIP, "192.168.50.10")
-        XCTAssertEqual(status.endpoint?.publicReachable, true)
-        XCTAssertEqual(status.check(id: "wg.publicip")?.state, .ok)
-        XCTAssertEqual(status.check(id: "wg.endpoint.reachable")?.state, .ok)
-        XCTAssertTrue(status.check(id: "wg.endpoint")?.actual.contains("198.51.100.23:51820 (öffentliche IP)") ?? false)
+        let final = try XCTUnwrap(status)
+        XCTAssertEqual(final.endpoint?.publicIP, "198.51.100.23")
+        XCTAssertEqual(final.endpoint?.localIP, "192.168.50.10")
+        XCTAssertEqual(final.endpoint?.publicReachable, true)
+        XCTAssertEqual(final.check(id: "wg.publicip")?.state, .ok)
+        XCTAssertEqual(final.check(id: "wg.endpoint.reachable")?.state, .ok)
+        XCTAssertTrue(final.check(id: "wg.endpoint")?.actual.contains("198.51.100.23:51820 (öffentliche IP)") ?? false)
+    }
+
+    func testEngineTickIsNotBlockedByEndpointProbe() throws {
+        let paths = makeTempPaths()
+        let base = FakeCommandRunner()
+        var state = makeTestState(features: FeatureFlags(wireguard: true), users: ["alice"])
+        state.wireguard.endpoint = ""
+        try StateStore(paths: paths).save(state)
+
+        base.stubOutput("/sbin/route", ["-n", "get", "default"], "   interface: en0\n")
+        base.stubOutput("/usr/sbin/ipconfig", ["getifaddr", "en0"], "192.168.50.10\n")
+        base.stub(match: { exec, args in
+            exec == "/usr/bin/curl" && args.contains("https://api.ipify.org")
+        }, result: CommandResult(exitCode: 0, stdout: "198.51.100.23\n"))
+        base.stub("/bin/sh", result: CommandResult(exitCode: 0, stdout: ""))
+        let slow = DelayedCommandRunner(base: base, delay: 1.5) { exec, _ in exec == "/usr/bin/curl" }
+        let engine = DaemonEngine(paths: paths, runner: slow, checkInterval: 1)
+
+        let start = Date()
+        engine.tick()
+        let elapsed = Date().timeIntervalSince(start)
+        XCTAssertLessThan(elapsed, 1.0, "tick darf nicht auf die Endpoint-Probe warten")
+
+        var published = false
+        let deadline = Date().addingTimeInterval(5)
+        var tickNow = Date()
+        while Date() < deadline {
+            if StatusStore(paths: paths).load()?.endpoint?.publicIP == "198.51.100.23" {
+                published = true
+                break
+            }
+            usleep(20_000)
+            tickNow = tickNow.addingTimeInterval(1.1)
+            engine.tick(now: tickNow)
+        }
+        XCTAssertTrue(published, "Probe-Ergebnis sollte nach kurzer Zeit im Status stehen")
     }
 
     func testEngineWithoutStateWritesEmptySnapshot() throws {

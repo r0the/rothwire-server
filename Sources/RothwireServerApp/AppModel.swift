@@ -31,7 +31,8 @@ final class AppModel: ObservableObject {
 
     var daemonReachable: Bool {
         guard let status else { return false }
-        return Date().timeIntervalSince(status.generatedAt) < 20
+        let allowance = max(20, status.daemon.checkInterval * 3)
+        return Date().timeIntervalSince(status.generatedAt) < allowance
     }
 
     var overallState: CheckState {
