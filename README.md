@@ -45,7 +45,8 @@ Zugriff: SSH und VNC sind im LAN und über WireGuard erreichbar. Eine Beschränk
 
 | Pfad | Inhalt |
 | --- | --- |
-| `~/Library/Application Support/Rothwire Server/state.json` | Gewünschter Zustand (`0600`, dem Benutzer gehörend): Features, Benutzer, WireGuard-Einstellungen, Clients inkl. Schlüssel. |
+| `/Library/Application Support/Rothwire Server/state/state.json` | Autoritativer Zustand (`0600`, `root:wheel`): Features, Benutzer, WireGuard-Einstellungen, Clients inkl. Schlüssel. |
+| `/var/run/rothwire-serverd/api.sock` | Lokale Daemon-API; App und CLI werden über Peer-UID-Autorisierung zugriffsbeschränkt. |
 | `/Library/Application Support/Rothwire Server/status.json` | Status-Snapshot (`0644`, keine Geheimnisse) für App und CLI. |
 | `/etc/wireguard/wg0.conf` | Verwaltete Server-Konfiguration (`0600`, root). |
 | `/etc/ssh/sshd_config.d/300-rothwire-server.conf` | Verwalteter SSH-Drop-in. |
@@ -55,7 +56,7 @@ Zugriff: SSH und VNC sind im LAN und über WireGuard erreichbar. Eine Beschränk
 
 ## Sicherheitsmodell
 
-Der Daemon läuft als root und liest eine dem Benutzer gehörende Zustandsdatei. Das ist die Vertrauensgrenze: Wer als dieser Benutzer Prozesse starten kann, kann den Remote-Zugang umkonfigurieren – nicht aber beliebige Befehle ausführen. Der Daemon validiert den Zustand streng (Benutzernamen, Schlüssel, Adressen, Ports) und schreibt nur benannte, verwaltete Dateien. Die WireGuard-Schlüssel und das DynDNS-Passwort liegen in der `0600`-Zustandsdatei (Server-Key zusätzlich in `wg0.conf` mit `0600` root); eine Keychain wird nicht verwendet, damit sich alles im Terminal nachvollziehen lässt. Zugangsdaten und Update-URL werden dem `curl`-Aufruf per STDIN-Konfiguration übergeben, nicht als Kommandozeilenargument; der Status-Snapshot enthält keine Zugangsdaten.
+Der Daemon läuft als root und liest den root-eigenen Zustand aus dem Systemverzeichnis. App und CLI ändern ihn ausschließlich über die lokale Daemon-API; der Server prüft vor jeder Anfrage die Peer-UID des konfigurierten Owners. Der Daemon validiert den Zustand streng (Benutzernamen, Schlüssel, Adressen, Ports) und schreibt nur benannte, verwaltete Dateien. Die WireGuard-Schlüssel und das DynDNS-Passwort liegen in der `0600`-Zustandsdatei (Server-Key zusätzlich in `wg0.conf` mit `0600` root); eine Keychain wird nicht verwendet, damit sich alles im Terminal nachvollziehen lässt. Zugangsdaten und Update-URL werden dem `curl`-Aufruf per STDIN-Konfiguration übergeben, nicht als Kommandozeilenargument; der Status-Snapshot enthält keine Zugangsdaten.
 
 ## Bauen und testen
 
@@ -76,7 +77,7 @@ sudo installer -pkg build/RothwireServer-<version>.pkg -target /
 ```sh
 rothwire-server status            # letzter Status des Dienstes (--json für Maschinen)
 rothwire-server check             # Checks aus dem Status
-rothwire-server check --direct    # Checks direkt auf diesem Mac (ohne Dienst, teils ohne Root unvollständig)
+rothwire-server check --direct    # Checks direkt über die Daemon-API (State-Zugriff benötigt laufenden Dienst)
 rothwire-server peer list
 rothwire-server peer add iPhone   # legt Peer an und gibt die .conf aus
 rothwire-server peer conf iPhone

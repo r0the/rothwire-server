@@ -6,7 +6,8 @@ PLIST="/Library/LaunchDaemons/dev.r0the.rothwire.serverd.plist"
 USER_NAME="@USER@"
 USERS="@USERS@"
 USER_HOME="/Users/$USER_NAME"
-STATE_DIR="$USER_HOME/Library/Application Support/Rothwire Server"
+STATE_DIR="/Library/Application Support/Rothwire Server/state"
+LEGACY_STATE_DIR="$USER_HOME/Library/Application Support/Rothwire Server"
 STATUS_DIR="/Library/Application Support/Rothwire Server"
 CLI="/Applications/Rothwire Server.app/Contents/MacOS/rothwire-server"
 LABEL="dev.r0the.rothwire.serverd"
@@ -38,8 +39,13 @@ if [ -n "$OLD_PLIST" ] || [ -d "/Applications/RemoteAccess.app" ] || [ -d "$OLD_
     if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$OLD_STATE_DIR/state.json" ]; then
         mkdir -p "$STATE_DIR"
         cp "$OLD_STATE_DIR/state.json" "$STATE_DIR/state.json"
-        rm -rf "$OLD_STATE_DIR"
     fi
+fi
+
+# Legacy-Rothwire-State als Migrations- und Rollback-Quelle behalten.
+if [ ! -f "$STATE_DIR/state.json" ] && [ -f "$LEGACY_STATE_DIR/state.json" ]; then
+    mkdir -p "$STATE_DIR"
+    cp "$LEGACY_STATE_DIR/state.json" "$STATE_DIR/state.json"
 fi
 
 # Neuen Dienst laden (alte Instanz zuerst entladen und deren Ende abwarten,
@@ -92,22 +98,35 @@ if [ -d /usr/local/bin ]; then
     ln -sf "$CLI" /usr/local/bin/rothwire-server >/dev/null 2>&1 || true
 fi
 
-# First-time setup: enable all features for the given users. Runs as the
-# target user so the state file belongs to that user.
+# First-time setup through the daemon API. The API owner is the target user;
+# the authoritative state itself remains root-owned.
 if [ ! -f "$STATE_DIR/state.json" ] && [ -x "$CLI" ]; then
-    /usr/bin/sudo -u "$USER_NAME" "$CLI" init --users "$USERS" --enable >/dev/null 2>&1 || true
+    i=0
+    initialized=false
+    while [ "$i" -lt 10 ]; do
+        if /usr/bin/sudo -u "$USER_NAME" "$CLI" init --users "$USERS" --enable >/dev/null 2>&1; then
+            initialized=true
+            break
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    if [ "$initialized" != true ]; then
+        printf 'rothwire postinstall: initial state could not be created through the daemon API\n' >&2
+        exit 1
+    fi
 fi
 
-# Ensure ownership and permissions of the state directory (also after migration).
+# The authoritative state is root-owned; never chown it to the login user.
 if [ -d "$STATE_DIR" ]; then
-    chown -R "$USER_NAME":staff "$STATE_DIR" >/dev/null 2>&1 || true
+    chown -R root:wheel "$STATE_DIR" >/dev/null 2>&1 || true
     chmod 700 "$STATE_DIR" >/dev/null 2>&1 || true
     find "$STATE_DIR" -type f -exec chmod 600 {} + >/dev/null 2>&1 || true
 fi
 
-# The daemon picks up the state on its next run; create the status directory
-# so the app finds something right away.
+# The status snapshot remains readable without containing secrets.
 mkdir -p "$STATUS_DIR"
+chown root:wheel "$STATUS_DIR" >/dev/null 2>&1 || true
 chmod 755 "$STATUS_DIR" >/dev/null 2>&1 || true
 
 exit 0

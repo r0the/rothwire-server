@@ -7,8 +7,8 @@
     <key>ProgramArguments</key>
     <array>
         <string>/Applications/Rothwire Server.app/Contents/MacOS/rothwire-serverd</string>
-        <string>--state</string>
-        <string>/Users/@USER@/Library/Application Support/Rothwire Server/state.json</string>
+        <string>--owner</string>
+        <string>@USER@</string>
         <string>--tools</string>
         <string>/Library/PrivilegedHelperTools/rothwire-server/tools</string>
         <string>--status</string>

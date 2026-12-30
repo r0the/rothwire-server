@@ -1,6 +1,7 @@
 import Foundation
+import CryptoKit
 
-/// Reads and writes the desired state (JSON, `0600`, owned by the user).
+/// Reads and writes the desired state (JSON, `0600`, root-owned in the daemon).
 public struct StateStore: Sendable {
     public let paths: RothwirePaths
 
@@ -58,5 +59,11 @@ public struct StateStore: Sendable {
         let decoder = JSONDecoder()
         decoder.dateDecodingStrategy = .iso8601
         return try decoder.decode(DesiredState.self, from: data)
+    }
+
+    /// Opaque revision of the exact stored representation. API clients use it for
+    /// compare-and-swap updates without exposing another persistent metadata file.
+    public static func revision(for data: Data) -> String {
+        Data(SHA256.hash(data: data)).base64EncodedString()
     }
 }

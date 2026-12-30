@@ -1,22 +1,22 @@
 import Foundation
 import RothwireCore
+import Darwin
 
 func printUsage() -> Never {
     let usage = """
     rothwire-serverd \(rothwireVersion) – Hintergrunddienst für Rothwire Server
 
     Aufruf:
-      rothwire-serverd --state <state.json> [--tools <verzeichnis>] [--status <status.json>] [--interval <sekunden>]
+      rothwire-serverd --owner <benutzer> [--tools <verzeichnis>] [--status <status.json>] [--interval <sekunden>]
 
-    Läuft als root über launchd. Liest den Zustand aus der angegebenen Datei,
-    setzt SSH, Bildschirmfreigabe und den WireGuard-Tunnel um und schreibt
-    regelmäßig einen Status nach /Library/Application Support/Rothwire Server/status.json.
+    Läuft als root über launchd. Der State liegt in einem root-eigenen Systemverzeichnis;
+    App und CLI verwenden die lokale Daemon-API mit Peer-UID-Autorisierung.
     """
     FileHandle.standardError.write(Data((usage + "\n").utf8))
     exit(64)
 }
 
-var statePath: String?
+var ownerName: String?
 var toolsPath = "/Library/PrivilegedHelperTools/rothwire-server/tools"
 var statusPath = "/Library/Application Support/Rothwire Server/status.json"
 var interval: TimeInterval = 5
@@ -24,8 +24,8 @@ var interval: TimeInterval = 5
 var iterator = CommandLine.arguments.dropFirst().makeIterator()
 while let arg = iterator.next() {
     switch arg {
-    case "--state":
-        statePath = iterator.next()
+    case "--owner":
+        ownerName = iterator.next()
     case "--tools":
         toolsPath = iterator.next() ?? toolsPath
     case "--status":
@@ -40,21 +40,32 @@ while let arg = iterator.next() {
     }
 }
 
-guard let statePath, !statePath.isEmpty else {
+guard let ownerName, !ownerName.isEmpty else {
     printUsage()
 }
 
 guard geteuid() == 0 else {
-    FileHandle.standardError.write(Data("rothwire-serverd: muss als root laufen (launchd) – für Tests rothwire-server check --direct verwenden.\n".utf8))
+    FileHandle.standardError.write(Data("rothwire-serverd: muss als root laufen (launchd).\n".utf8))
     exit(1)
 }
 
-let stateURL = URL(fileURLWithPath: statePath)
+guard let ownerEntry = getpwnam(ownerName) else {
+    FileHandle.standardError.write(Data("rothwire-serverd: Owner-Benutzer nicht gefunden\n".utf8))
+    exit(1)
+}
+guard let homePointer = ownerEntry.pointee.pw_dir else {
+    FileHandle.standardError.write(Data("rothwire-serverd: Home-Verzeichnis des Owners nicht gefunden\n".utf8))
+    exit(1)
+}
+let ownerUID = ownerEntry.pointee.pw_uid
+let ownerHome = String(cString: homePointer)
 let statusURL = URL(fileURLWithPath: statusPath)
 let paths = RothwirePaths(
-    stateDirectory: stateURL.deletingLastPathComponent(),
+    stateDirectory: RothwirePaths.systemStateDirectory,
     statusDirectory: statusURL.deletingLastPathComponent(),
-    toolsDirectory: URL(fileURLWithPath: toolsPath)
+    toolsDirectory: URL(fileURLWithPath: toolsPath),
+    stateOwnerUID: ownerUID,
+    userHomeDirectory: URL(fileURLWithPath: ownerHome, isDirectory: true)
 )
 
 // Make sure a status directory exists even before the first state arrives.
@@ -66,6 +77,14 @@ let engine = DaemonEngine(
     runner: ProcessCommandRunner(),
     checkInterval: interval
 )
+let apiServer = DaemonAPIServer(engine: engine, ownerUID: ownerUID)
+do {
+    try apiServer.start()
+} catch {
+    apiServer.stop()
+    FileHandle.standardError.write(Data("rothwire-serverd: API konnte nicht gestartet werden: \(error.localizedDescription)\n".utf8))
+    exit(1)
+}
 
 signal(SIGTERM, SIG_IGN)
 signal(SIGINT, SIG_IGN)
@@ -78,6 +97,7 @@ for sig in [SIGTERM, SIGINT] {
     signalSources.append(source)
 }
 
-FileHandle.standardError.write(Data("rothwire-serverd \(rothwireVersion) gestartet (state: \(stateURL.path), tools: \(toolsPath), interval: \(Int(interval))s)\n".utf8))
+FileHandle.standardError.write(Data("rothwire-serverd \(rothwireVersion) gestartet (state: \(paths.stateFileURL.path), owner: \(ownerName), tools: \(toolsPath), interval: \(Int(interval))s)\n".utf8))
 engine.run()
+apiServer.stop()
 FileHandle.standardError.write(Data("rothwire-serverd beendet\n".utf8))

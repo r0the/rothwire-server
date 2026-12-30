@@ -5,7 +5,7 @@ import Foundation
 public final class DaemonEngine {
     public let paths: RothwirePaths
     public let tools: ToolPaths
-    public let stateStore: StateStore
+    private let stateStore: StateStore
     public let statusStore: StatusStore
     private let runner: CommandRunning
     private let reconciler: Reconciler
@@ -67,6 +67,7 @@ public final class DaemonEngine {
     private var lastResolvedEndpoint: String?
     private var stopped = false
     private let stopLock = NSLock()
+    private let engineLock = NSLock()
 
     public init(
         paths: RothwirePaths,
@@ -111,6 +112,12 @@ public final class DaemonEngine {
 
     /// One iteration of the daemon loop (also used by tests).
     public func tick(now: Date = Date()) {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        tickLocked(now: now)
+    }
+
+    private func tickLocked(now: Date) {
         loadStateIfChanged(now: now)
 
         if let state {
@@ -324,6 +331,112 @@ public final class DaemonEngine {
             self.dynDNSInFlight = false
             self.probeLock.unlock()
         }
+    }
+
+    // MARK: - Daemon API
+
+    public func apiGetState() -> DaemonAPIState {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        return apiGetStateLocked()
+    }
+
+    private func apiGetStateLocked() -> DaemonAPIState {
+        loadStateIfChanged(now: Date())
+        let exists = FileManager.default.fileExists(atPath: paths.stateFileURL.path)
+        let revision = stateData.map { StateStore.revision(for: $0) }
+        return DaemonAPIState(state: state, revision: revision, exists: exists)
+    }
+
+    @discardableResult
+    public func apiSetState(
+        _ candidate: DesiredState,
+        expectedRevision: String?,
+        createOnly: Bool
+    ) throws -> DaemonAPIState {
+        engineLock.lock()
+        defer { engineLock.unlock() }
+        guard !isStopRequested() else {
+            throw DaemonAPIError.unavailable("Der Dienst wird beendet")
+        }
+        let current = apiGetStateLocked()
+        if createOnly {
+            guard !current.exists else {
+                throw DaemonAPIError.conflict("Der Zustand existiert bereits")
+            }
+        } else {
+            guard current.exists, current.revision == expectedRevision else {
+                throw DaemonAPIError.conflict("Der Zustand wurde zwischenzeitlich geändert")
+            }
+        }
+        let valid: DesiredState
+        do {
+            valid = try candidate.validated()
+        } catch {
+            throw DaemonAPIError.validationFailed(error.localizedDescription)
+        }
+        let data = try StateStore.encode(valid)
+        try stateStore.save(valid)
+        state = valid
+        stateData = data
+        stateModDate = (try? FileManager.default.attributesOfItem(atPath: paths.stateFileURL.path))?[.modificationDate] as? Date
+        stateError = nil
+        lastReconcileAt = nil
+        lastCheckAt = nil
+        cachedChecks.removeAll()
+        addEvent("Zustand über API aktualisiert", now: Date())
+        return DaemonAPIState(
+            state: valid,
+            revision: StateStore.revision(for: data),
+            exists: true
+        )
+    }
+
+    public func apiReconcile() {
+        engineLock.lock()
+        lastReconcileAt = nil
+        lastCheckAt = nil
+        engineLock.unlock()
+        tick()
+    }
+
+    public func apiHandle(_ request: DaemonAPIRequest) -> DaemonAPIResponse {
+        guard request.version == 1 else {
+            return apiFailure(.invalidRequest("Unbekannte Protokollversion"))
+        }
+        do {
+            switch request.operation {
+            case .ping:
+                return DaemonAPIResponse(ok: true)
+            case .getState:
+                return DaemonAPIResponse(ok: true, state: apiGetState())
+            case .setState:
+                guard let candidate = request.state else {
+                    throw DaemonAPIError.invalidRequest("State fehlt")
+                }
+                let updated = try apiSetState(
+                    candidate,
+                    expectedRevision: request.expectedRevision,
+                    createOnly: request.createOnly
+                )
+                return DaemonAPIResponse(ok: true, state: updated)
+            case .reconcile:
+                apiReconcile()
+                return DaemonAPIResponse(ok: true)
+            }
+        } catch let error as DaemonAPIError {
+            return apiFailure(error)
+        } catch {
+            return apiFailure(.ioError(error.localizedDescription))
+        }
+    }
+
+    private func apiFailure(_ error: DaemonAPIError) -> DaemonAPIResponse {
+        DaemonAPIResponse(
+            ok: false,
+            errorCode: error.code,
+            error: error.errorDescription
+        )
     }
 
     // MARK: - State loading

@@ -2,8 +2,10 @@ import Foundation
 import RothwireCore
 
 let paths = RothwirePaths.default()
-let stateStore = StateStore(paths: paths)
+let apiClient = DaemonAPIClient()
 let statusStore = StatusStore(paths: paths)
+var stateRevision: String?
+var stateExists = false
 
 func writeErr(_ message: String) {
     FileHandle.standardError.write(Data((message + "\n").utf8))
@@ -91,8 +93,11 @@ func printChecks(_ checks: [CheckResult], snapshot: StatusSnapshot?) {
 
 func loadStateOrFail() -> DesiredState {
     do {
-        guard let state = try stateStore.load() else {
-            fail("Kein Zustand gefunden (\(paths.stateFileURL.path)). Zuerst „rothwire-server init“ oder die App verwenden.")
+        let result = try apiClient.getState()
+        stateRevision = result.revision
+        stateExists = result.exists
+        guard let state = result.state else {
+            fail("Kein gültiger Zustand gefunden (\(paths.stateFileURL.path)). Zuerst „rothwire-server init“ oder die App verwenden.")
         }
         return state
     } catch {
@@ -102,7 +107,13 @@ func loadStateOrFail() -> DesiredState {
 
 func saveState(_ state: DesiredState) {
     do {
-        try stateStore.save(state)
+        let updated = try apiClient.setState(
+            state,
+            expectedRevision: stateRevision,
+            createOnly: !stateExists
+        )
+        stateRevision = updated.revision
+        stateExists = updated.exists
     } catch {
         fail("Zustand konnte nicht gespeichert werden: \(error.localizedDescription)")
     }
@@ -196,7 +207,15 @@ case "init":
     let enable = flag("--enable")
     let usersOption = option("--users")
     let endpoint = option("--endpoint") ?? ""
-    if stateStore.exists() && !force {
+    let current: DaemonAPIState
+    do {
+        current = try apiClient.getState()
+    } catch {
+        fail("Zustand konnte nicht gelesen werden: \(error.localizedDescription)")
+    }
+    stateRevision = current.revision
+    stateExists = current.exists
+    if current.exists && !force {
         fail("Zustand existiert bereits (\(paths.stateFileURL.path)). Mit --force überschreiben.")
     }
     let currentUser = NSUserName()

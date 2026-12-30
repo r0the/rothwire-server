@@ -11,9 +11,11 @@ final class AppModel: ObservableObject {
 
     let paths = RothwirePaths.default()
     private var timer: Timer?
-    private var stateModDate: Date?
+    private var stateRevision: String?
+    private var stateExists = false
+    private var apiReachable = false
 
-    private var stateStore: StateStore { StateStore(paths: paths) }
+    private var apiClient: DaemonAPIClient { DaemonAPIClient() }
     private var statusStore: StatusStore { StatusStore(paths: paths) }
 
     init() {
@@ -30,7 +32,7 @@ final class AppModel: ObservableObject {
     // MARK: - Derived state
 
     var daemonReachable: Bool {
-        guard let status else { return false }
+        guard apiReachable, let status else { return false }
         let allowance = max(20, status.daemon.checkInterval * 3)
         return Date().timeIntervalSince(status.generatedAt) < allowance
     }
@@ -88,47 +90,43 @@ final class AppModel: ObservableObject {
 
     func refreshAll() {
         refreshStatus()
-        syncExternalStateChange()
+        loadStateFromDisk()
     }
 
     private func refreshStatus() {
         status = statusStore.load()
     }
 
-    private func stateModificationDate() -> Date? {
-        (try? FileManager.default.attributesOfItem(atPath: paths.stateFileURL.path))?[.modificationDate] as? Date
-    }
-
     private func loadStateFromDisk() {
         do {
-            state = try stateStore.load()
+            let result = try apiClient.getState()
+            state = result.state
+            stateRevision = result.revision
+            stateExists = result.exists
+            apiReachable = true
             stateError = nil
-            stateModDate = stateModificationDate()
         } catch {
-            stateError = "Zustandsdatei nicht lesbar: \(error.localizedDescription)"
-        }
-    }
-
-    private func syncExternalStateChange() {
-        guard let mod = stateModificationDate() else {
-            if state != nil {
-                state = nil
-                stateModDate = nil
-            }
-            return
-        }
-        if mod != stateModDate {
-            loadStateFromDisk()
+            apiReachable = false
+            stateError = error.localizedDescription
         }
     }
 
     @discardableResult
     func save() -> Bool {
-        guard let state else { return false }
+        guard let state, apiReachable else {
+            saveError = "Daemon-API nicht verfügbar"
+            return false
+        }
         do {
-            try stateStore.save(state)
+            let updated = try apiClient.setState(
+                state,
+                expectedRevision: stateRevision,
+                createOnly: !stateExists
+            )
+            self.state = updated.state
+            stateRevision = updated.revision
+            stateExists = updated.exists
             saveError = nil
-            stateModDate = stateModificationDate()
             return true
         } catch {
             saveError = error.localizedDescription
@@ -140,6 +138,10 @@ final class AppModel: ObservableObject {
 
     func setupAll() {
         if state == nil {
+            guard apiReachable, !stateExists, stateError == nil else {
+                saveError = "Der vorhandene Zustand konnte nicht sicher gelesen werden"
+                return
+            }
             state = DesiredState.initial(currentUser: NSUserName(), enableAll: true)
         } else {
             state?.features = FeatureFlags(ssh: true, vnc: true, wireguard: true, opencode: true)
@@ -206,14 +208,15 @@ final class AppModel: ObservableObject {
         return checks.map(\.state).max() ?? .disabled
     }
 
-    /// Rewrites the state file so the daemon re-runs checks and repairs immediately.
+    /// Asks the daemon to re-run checks and repairs immediately.
     func triggerReconcile() {
-        guard let state else { return }
+        guard state != nil else { return }
         do {
-            try stateStore.save(state)
+            try apiClient.reconcile()
+            apiReachable = true
             saveError = nil
-            stateModDate = stateModificationDate()
         } catch {
+            apiReachable = false
             saveError = error.localizedDescription
         }
     }
@@ -234,14 +237,10 @@ final class AppModel: ObservableObject {
         state.wireguard.listenPort = portNumber
         state.wireguard.dns = dns.trimmingCharacters(in: .whitespacesAndNewlines)
         self.state = state
-        do {
-            try stateStore.save(state)
-            saveError = nil
-            stateModDate = stateModificationDate()
-            return nil
-        } catch {
-            return error.localizedDescription
+        guard save() else {
+            return saveError ?? "Speichern fehlgeschlagen."
         }
+        return nil
     }
 
     func applyDynDNS(
@@ -264,14 +263,10 @@ final class AppModel: ObservableObject {
         }
         state.dynDNS = dynDNS
         self.state = state
-        do {
-            try stateStore.save(state)
-            saveError = nil
-            stateModDate = stateModificationDate()
-            return nil
-        } catch {
-            return error.localizedDescription
+        guard save() else {
+            return saveError ?? "Speichern fehlgeschlagen."
         }
+        return nil
     }
 
     func addPeer(name: String) -> String? {

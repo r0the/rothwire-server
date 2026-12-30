@@ -594,12 +594,12 @@ public struct CheckEvaluator: Sendable {
     // MARK: - OpenCode
 
     /// Observes the OpenCode background service (`opencode serve --service`) of the
-    /// state-owning user. Monitoring only – OpenCode installs and manages the service itself.
+    /// configured API owner. Monitoring only – OpenCode installs and manages the service itself.
     private func opencodeChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
         var out: [CheckResult] = []
         let home = paths.userHomeDirectory
         let label = OpenCode.serviceLabel
-        let uid = t.fileOwnerID(atPath: paths.stateFileURL.path) ?? Int(getuid())
+        let uid = Int(paths.stateOwnerUID)
 
         // LaunchAgent definition.
         let plistURL = OpenCode.launchAgentURL(home: home)
