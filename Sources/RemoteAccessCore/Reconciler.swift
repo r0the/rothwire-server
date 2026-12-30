@@ -145,13 +145,12 @@ public struct Reconciler: Sendable {
         var out = ReconcileOutcome()
         if state.features.vnc {
             let disabled = t.isServiceDisabled("com.apple.screensharing")
-            let running = t.processRunning("screensharingd")
-            if disabled || !running {
+            let listening = t.portListening(5900) ?? false
+            if disabled || !listening {
                 _ = runner.run("/bin/launchctl", ["enable", "system/com.apple.screensharing"], timeout: 5)
                 _ = runner.run("/bin/launchctl", ["bootstrap", "system", "/System/Library/LaunchDaemons/com.apple.screensharing.plist"], timeout: 5)
-                _ = runner.run("/bin/launchctl", ["kickstart", "system/com.apple.screensharing"], timeout: 5)
                 usleep(400_000)
-                if t.processRunning("screensharingd") {
+                if t.portListening(5900) == true {
                     out.changes.append("Bildschirmfreigabe aktiviert")
                 } else {
                     out.errors.append("Bildschirmfreigabe konnte nicht gestartet werden. Ggf. in den Systemeinstellungen → Allgemein → Freigaben einschalten.")
@@ -173,12 +172,12 @@ public struct Reconciler: Sendable {
             }
         } else {
             let disabled = t.isServiceDisabled("com.apple.screensharing")
-            let running = t.processRunning("screensharingd")
-            if !disabled || running {
+            let listening = t.portListening(5900) ?? false
+            if !disabled || listening {
                 _ = runner.run("/bin/launchctl", ["disable", "system/com.apple.screensharing"], timeout: 5)
                 _ = runner.run("/bin/launchctl", ["bootout", "system/com.apple.screensharing"], timeout: 5)
                 usleep(300_000)
-                if t.processRunning("screensharingd") {
+                if t.portListening(5900) == true {
                     out.errors.append("Bildschirmfreigabe ließ sich nicht deaktivieren. Ggf. in den Systemeinstellungen ausschalten.")
                 } else {
                     out.changes.append("Bildschirmfreigabe deaktiviert")

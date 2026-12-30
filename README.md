@@ -26,7 +26,7 @@ Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehle
 ## Checks
 
 - **SSH** – `Include` in `sshd_config`, Drop-in vorhanden/aktuell, effektive Konfiguration (`sshd -T`: nur Keys, kein Root, `AllowUsers`), Dienst aktiv, Port 22 lauscht, pro Benutzer Konto + `authorized_keys` mit korrekten Rechten.
-- **VNC** – Bildschirmfreigabe aktiv (`screensharingd`), Port 5900 lauscht, Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung).
+- **VNC** – Bildschirmfreigabe aktiv (launchd-Dienst ist socket-aktiviert, geprüft werden Override und Port 5900), Port 5900 lauscht, Zugriff für die konfigurierten Benutzer (Gruppe `com.apple.access_screensharing`), Display vorhanden (Headless-Warnung).
 - **WireGuard** – Werkzeuge vorhanden, Interface mit Adresse aktiv, Konfigurationsdatei aktuell (`0600`, root), UDP-Port gebunden, Endpoint gesetzt, pro Peer Handshake-Alter und Transfer, Konflikt-Check gegen fremde WireGuard-Interfaces/Prozesse und Altlast-Dienste.
 - **macOS** – `sleep 0`, `autorestart 1`, `womp 1`, Firewall, FileVault (Warnung), automatische Updates.
 - **System** – fremde WireGuard-Manager (freeside-Helper, `local.sshd.wireguard`, fremde `wireguard-go`-Prozesse) als Warnung.

@@ -206,6 +206,22 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
+    func testSSHDTOutputWithRepeatedAllowUsersLines() {
+        let paths = makeTempPaths()
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
+                          "allowusers alice\nallowusers bob\npasswordauthentication no\n")
+        let toolkit = SystemToolkit(runner: runner, paths: paths, tools: ToolPaths(directory: paths.toolsDirectory))
+        let result = toolkit.sshdEffectiveConfig()
+        XCTAssertTrue(result.ok)
+        XCTAssertEqual(result.values["allowusers"], "alice bob")
+        var values = result.values
+        values["kbdinteractiveauthentication"] = "no"
+        values["pubkeyauthentication"] = "yes"
+        values["permitrootlogin"] = "no"
+        XCTAssertTrue(SystemToolkit.sshdMismatches(values: values, users: ["alice", "bob"]).isEmpty)
+    }
+
     func testUserAccessProblems() {
         let system = makeHealthySystem()
         system.runner.stubOutput("/usr/bin/id", ["-Gn", "bob"], "staff\n")

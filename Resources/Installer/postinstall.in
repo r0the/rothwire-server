@@ -15,7 +15,8 @@ launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
 launchctl enable "system/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true
 
-# CLI auf den PATH legen, sofern /usr/local/bin existiert.
+# CLI auf den PATH legen.
+mkdir -p /usr/local/bin >/dev/null 2>&1 || true
 if [ -d /usr/local/bin ]; then
     ln -sf "$CLI" /usr/local/bin/remote-access >/dev/null 2>&1 || true
 fi

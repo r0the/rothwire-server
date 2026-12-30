@@ -227,16 +227,16 @@ public struct CheckEvaluator: Sendable {
     private func vncChecks(state: DesiredState, t: SystemToolkit) -> [CheckResult] {
         var out: [CheckResult] = []
 
+        // The launchd job is socket-activated (launchd listens on 5900 itself),
+        // so only the launchd override and the listening port are meaningful.
         let disabled = t.isServiceDisabled("com.apple.screensharing")
-        let running = t.processRunning("screensharingd")
-        if disabled || !running {
-            let actual = disabled ? "Dienst ist deaktiviert" : "Dienst läuft nicht (screensharingd fehlt)"
+        if disabled {
             out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .error,
-                            desired: "aktiv, screensharingd läuft", actual: actual,
+                            desired: "Dienst aktiviert", actual: "Dienst ist deaktiviert",
                             hint: "Bildschirmfreigabe wird aktiviert (ggf. in den Systemeinstellungen bestätigen).", canFix: true))
         } else {
             out.append(make("vnc.service", "VNC", "Bildschirmfreigabe", feature: .vnc, state: .ok,
-                            desired: "aktiv, screensharingd läuft", actual: "aktiv, screensharingd läuft"))
+                            desired: "Dienst aktiviert", actual: "Dienst aktiviert (launchd)"))
         }
 
         let listening = t.portListening(5900) ?? false

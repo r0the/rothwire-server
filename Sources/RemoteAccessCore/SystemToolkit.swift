@@ -122,7 +122,13 @@ public struct SystemToolkit: Sendable {
         for line in r.stdout.split(separator: "\n") {
             let parts = line.split(separator: " ", maxSplits: 1).map(String.init)
             guard let key = parts.first?.lowercased() else { continue }
-            values[key] = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+            let value = parts.count > 1 ? parts[1].trimmingCharacters(in: .whitespaces) : ""
+            // sshd -T prints one line per user for list options such as AllowUsers.
+            if key == "allowusers", let existing = values[key], !existing.isEmpty {
+                values[key] = existing + " " + value
+            } else {
+                values[key] = value
+            }
         }
         return (true, values, nil)
     }
