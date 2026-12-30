@@ -28,17 +28,13 @@ public struct StateStore: Sendable {
             withIntermediateDirectories: true,
             attributes: [.posixPermissions: 0o700]
         )
-        try? FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: paths.stateDirectory.path)
-        let url = paths.stateFileURL
-        let temp = paths.stateDirectory.appendingPathComponent(".state.json.tmp-\(UUID().uuidString)")
-        try data.write(to: temp, options: [.atomic])
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
-        if FileManager.default.fileExists(atPath: url.path) {
-            _ = try FileManager.default.replaceItemAt(url, withItemAt: temp)
-        } else {
-            try FileManager.default.moveItem(at: temp, to: url)
+        var directoryAttributes: [FileAttributeKey: Any] = [.posixPermissions: 0o700]
+        if geteuid() == 0 {
+            directoryAttributes[.ownerAccountID] = 0
+            directoryAttributes[.groupOwnerAccountID] = 0
         }
-        try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+        try FileManager.default.setAttributes(directoryAttributes, ofItemAtPath: paths.stateDirectory.path)
+        try SecureFileWriter.write(data: data, to: paths.stateFileURL)
     }
 
     /// Touches the state file so the daemon re-runs its checks and repairs.

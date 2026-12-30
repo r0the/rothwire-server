@@ -274,4 +274,13 @@ final class CoreTests: XCTestCase {
         let dirAttrs = try FileManager.default.attributesOfItem(atPath: paths.stateDirectory.path)
         XCTAssertEqual((dirAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
     }
+
+    func testSecureFileWriterWritesPrivateFile() throws {
+        let paths = makeTempPaths()
+        try FileManager.default.createDirectory(at: paths.stateDirectory, withIntermediateDirectories: true)
+        let url = paths.stateDirectory.appendingPathComponent("client.conf")
+        try SecureFileWriter.write(data: Data("secret".utf8), to: url)
+        let attrs = try FileManager.default.attributesOfItem(atPath: url.path)
+        XCTAssertEqual((attrs[.posixPermissions] as? NSNumber)?.intValue, 0o600)
+    }
 }

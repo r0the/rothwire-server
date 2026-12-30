@@ -265,22 +265,10 @@ public final class WireGuardSupervisor {
            !isRoot || ((attrs[.ownerAccountID] as? NSNumber)?.intValue ?? -1) == 0 {
             return false
         }
-        let temp = parent.appendingPathComponent(".wg0.conf.tmp-\(UUID().uuidString)")
         do {
-            try data.write(to: temp, options: [.atomic])
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: temp.path)
-            if geteuid() == 0 {
-                try? fm.setAttributes([.ownerAccountID: 0, .groupOwnerAccountID: 0], ofItemAtPath: temp.path)
-            }
-            if fm.fileExists(atPath: url.path) {
-                _ = try fm.replaceItemAt(url, withItemAt: temp)
-            } else {
-                try fm.moveItem(at: temp, to: url)
-            }
-            try? fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+            try SecureFileWriter.write(data: data, to: url)
             return true
         } catch {
-            try? fm.removeItem(at: temp)
             return false
         }
     }

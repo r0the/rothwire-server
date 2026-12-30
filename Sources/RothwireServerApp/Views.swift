@@ -854,8 +854,7 @@ struct ClientDetailSheet: View {
         panel.nameFieldStringValue = "\(peer.slug).conf"
         if panel.runModal() == .OK, let url = panel.url {
             do {
-                try conf.write(to: url, atomically: true, encoding: .utf8)
-                try? FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: url.path)
+                try SecureFileWriter.write(data: Data(conf.utf8), to: url)
                 savedMessage = "Gesichert: \(url.path)"
             } catch {
                 savedMessage = "Fehler: \(error.localizedDescription)"
