@@ -563,34 +563,33 @@ struct ClientsView: View {
 
     @ViewBuilder
     private func endpointNotice(state: DesiredState) -> some View {
-        if state.wireguard.endpoint.isEmpty, let resolved = model.resolvedEndpoint {
+        if let resolved = model.resolvedEndpoint {
+            // Build the address as a plain string so the port never gets localized
+            // thousands separators.
+            let address = "\(resolved.host):\(resolved.port)"
             switch resolved.source {
+            case .dyndns:
+                Label("Client-Profile verwenden den DynDNS-Hostnamen \(address).", systemImage: "globe")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
             case .publicIP:
-                Label(
-                    "Client-Profile verwenden die öffentliche IP \(resolved.host):\(resolved.port).",
-                    systemImage: "globe"
-                )
-                .font(.callout)
-                .foregroundStyle(.secondary)
-                .padding(.horizontal, 4)
+                Label("Client-Profile verwenden die öffentliche IP \(address).", systemImage: "globe")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 4)
             case .localIP:
-                Label(
-                    "Öffentliche IP nicht erreichbar – Client-Profile verwenden die lokale IP \(resolved.host):\(resolved.port). Im Router UDP \(resolved.port) auf diese Adresse weiterleiten und erneut prüfen.",
-                    systemImage: "exclamationmark.triangle"
-                )
-                .font(.callout)
-                .foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
+                Label("Öffentliche IP nicht erreichbar – Client-Profile verwenden die lokale IP \(address). Im Router UDP \(String(resolved.port)) auf diese Adresse weiterleiten und erneut prüfen.", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             case .wireguardIP:
-                Label(
-                    "Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(resolved.host):\(resolved.port).",
-                    systemImage: "exclamationmark.triangle"
-                )
-                .font(.callout)
-                .foregroundStyle(.orange)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding(.horizontal, 4)
+                Label("Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(address).", systemImage: "exclamationmark.triangle")
+                    .font(.callout)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .padding(.horizontal, 4)
             case .manual:
                 EmptyView()
             }
@@ -852,6 +851,11 @@ struct SettingsView: View {
     @State private var endpoint = ""
     @State private var portText = ""
     @State private var dns = ""
+    @State private var dynDNSEnabled = false
+    @State private var dynDNSUpdateURL = ""
+    @State private var dynDNSUsername = ""
+    @State private var dynDNSPassword = ""
+    @State private var dynDNSHostname = ""
     @State private var message: String?
     @State private var messageIsError = false
 
@@ -890,7 +894,31 @@ struct SettingsView: View {
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
+                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Ist DynDNS aktiv, hat der DynDNS-Hostname Vorrang. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    group("DynDNS") {
+                        Toggle("DynDNS aktiv", isOn: $dynDNSEnabled)
+                            .toggleStyle(.switch)
+                        labeled("Hostname") {
+                            TextField("z. B. mac.example.com", text: $dynDNSHostname)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        labeled("Update-URL") {
+                            TextField("https://dynupdate.example.com/nic/update", text: $dynDNSUpdateURL)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        labeled("Benutzername") {
+                            TextField("", text: $dynDNSUsername)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        labeled("Passwort") {
+                            SecureField("", text: $dynDNSPassword)
+                                .textFieldStyle(.roundedBorder)
+                        }
+                        Text("Ohne Platzhalter wird die Update-URL nach DynDNS2-Protokoll mit den Parametern hostname und myip aufgerufen, Anmeldung per Basic-Auth. Alternativ {hostname} und {ip} in der URL verwenden. Ist DynDNS aktiv, verwenden Client-Profile den Hostnamen als Endpoint; die öffentliche IP wird vorher geprüft.")
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -975,10 +1003,25 @@ struct SettingsView: View {
         endpoint = state.wireguard.endpoint
         portText = String(state.wireguard.listenPort)
         dns = state.wireguard.dns
+        dynDNSEnabled = state.dynDNS.enabled
+        dynDNSUpdateURL = state.dynDNS.updateURL
+        dynDNSUsername = state.dynDNS.username
+        dynDNSPassword = state.dynDNS.password
+        dynDNSHostname = state.dynDNS.hostname
     }
 
     private func apply() {
-        if let error = model.applySettings(users: usersText, endpoint: endpoint, port: portText, dns: dns) {
+        if let error = model.applySettings(
+            users: usersText,
+            endpoint: endpoint,
+            port: portText,
+            dns: dns,
+            dynDNSEnabled: dynDNSEnabled,
+            dynDNSUpdateURL: dynDNSUpdateURL,
+            dynDNSUsername: dynDNSUsername,
+            dynDNSPassword: dynDNSPassword,
+            dynDNSHostname: dynDNSHostname
+        ) {
             message = error
             messageIsError = true
         } else {

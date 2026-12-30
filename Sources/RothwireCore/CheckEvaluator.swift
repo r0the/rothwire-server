@@ -17,6 +17,7 @@ public struct CheckEvaluator: Sendable {
         runtime: WireGuardRuntime? = nil,
         wireguardLastError: String? = nil,
         endpoint: EndpointInfo? = nil,
+        dyndns: DynDNSStatus? = nil,
         isRoot: Bool = geteuid() == 0,
         now: Date = Date()
     ) -> [CheckResult] {
@@ -24,7 +25,7 @@ public struct CheckEvaluator: Sendable {
         var results: [CheckResult] = []
         results += sshChecks(state: state, t: toolkit, isRoot: isRoot)
         results += vncChecks(state: state, t: toolkit, isRoot: isRoot)
-        results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, endpoint: endpoint, isRoot: isRoot, now: now)
+        results += wireguardChecks(state: state, t: toolkit, runtime: runtime, lastError: wireguardLastError, endpoint: endpoint, dyndns: dyndns, isRoot: isRoot, now: now)
         results += opencodeChecks(state: state, t: toolkit)
         results += macChecks(state: state, t: toolkit)
         results += conflictChecks(state: state, t: toolkit, runtime: runtime, isRoot: isRoot)
@@ -303,6 +304,7 @@ public struct CheckEvaluator: Sendable {
         runtime: WireGuardRuntime?,
         lastError: String?,
         endpoint: EndpointInfo?,
+        dyndns: DynDNSStatus?,
         isRoot: Bool,
         now: Date
     ) -> [CheckResult] {
@@ -448,11 +450,11 @@ public struct CheckEvaluator: Sendable {
         }
 
         // Endpoint for client profiles: manual override, public IP if reachable, else local IP.
-        let resolved = WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: endpoint)
+        let resolved = WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: endpoint, dynDNS: state.dynDNS)
         let endpointDisplay = "\(resolved.host):\(resolved.port) (\(resolved.source.label))"
         let endpointDesired = "öffentliche IP, sonst lokale IP (oder manuell)"
         switch resolved.source {
-        case .manual, .publicIP:
+        case .manual, .publicIP, .dyndns:
             out.append(make("wg.endpoint", "WireGuard", "Endpoint für Client-Profile", feature: .wireguard, state: .ok,
                             desired: endpointDesired, actual: endpointDisplay))
         case .localIP:
@@ -464,6 +466,44 @@ public struct CheckEvaluator: Sendable {
                             desired: endpointDesired,
                             actual: "nicht ermittelbar (Fallback: \(resolved.host))",
                             hint: "Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(resolved.host)."))
+        }
+
+        // DynDNS (only when enabled).
+        if state.dynDNS.enabled {
+            if let problem = state.dynDNS.validationError {
+                out.append(make("dyndns.config", "WireGuard", "DynDNS-Konfiguration", feature: .wireguard, state: .error,
+                                desired: "Update-URL und Hostname gültig", actual: problem,
+                                hint: "In den Einstellungen Update-URL, Hostname sowie Benutzername und Passwort prüfen."))
+            } else {
+                out.append(make("dyndns.config", "WireGuard", "DynDNS-Konfiguration", feature: .wireguard, state: .ok,
+                                desired: "Update-URL und Hostname gültig",
+                                actual: "\(state.dynDNS.trimmedHostname) über \(state.dynDNS.displayUpdateHost)"))
+            }
+            if let status = dyndns, let ok = status.ok {
+                if ok, let ip = status.ip {
+                    if let publicIP = endpoint?.publicIP, !publicIP.isEmpty, publicIP != ip {
+                        out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .warning,
+                                        desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                        actual: "aktualisiert auf \(ip), öffentliche IP ist jetzt \(publicIP)",
+                                        hint: "Wird beim nächsten Durchlauf aktualisiert."))
+                    } else {
+                        out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .ok,
+                                        desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                        actual: "\(status.hostname) → \(ip) aktualisiert"))
+                    }
+                } else {
+                    let message = status.message?.isEmpty == false ? status.message! : "unbekannter Fehler"
+                    out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .error,
+                                    desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                    actual: "fehlgeschlagen: \(message)",
+                                    hint: "Update-URL, Benutzername/Passwort und Hostname prüfen."))
+                }
+            } else {
+                out.append(make("dyndns.update", "WireGuard", "DynDNS-Update", feature: .wireguard, state: .info,
+                                desired: "Hostname zeigt auf die aktuelle öffentliche IP",
+                                actual: "noch nicht aktualisiert",
+                                hint: "Wird nach der nächsten Ermittlung der öffentlichen IP aktualisiert."))
+            }
         }
 
         // Per-peer runtime.

@@ -107,6 +107,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
     public var wireguard: WireGuardRuntime?
     /// Public/local IP and reachability probe for the peer endpoint.
     public var endpoint: EndpointInfo?
+    /// Last DynDNS update result (no credentials).
+    public var dyndns: DynDNSStatus?
 
     public init(
         generatedAt: Date,
@@ -117,7 +119,8 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         recentEvents: [Event] = [],
         latestReconcile: ReconcileInfo? = nil,
         wireguard: WireGuardRuntime? = nil,
-        endpoint: EndpointInfo? = nil
+        endpoint: EndpointInfo? = nil,
+        dyndns: DynDNSStatus? = nil
     ) {
         self.generatedAt = generatedAt
         self.daemon = daemon
@@ -128,6 +131,7 @@ public struct StatusSnapshot: Codable, Equatable, Sendable {
         self.latestReconcile = latestReconcile
         self.wireguard = wireguard
         self.endpoint = endpoint
+        self.dyndns = dyndns
     }
 
     /// Worst state among active (non-disabled) checks.

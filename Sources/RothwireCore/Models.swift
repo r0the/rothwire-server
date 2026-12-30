@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version of the whole project. Keep in sync with the VERSION file.
-public let rothwireVersion = "0.5.3"
+public let rothwireVersion = "0.6.0"
 
 public enum Feature: String, Codable, CaseIterable, Sendable {
     case ssh
@@ -152,19 +152,22 @@ public struct DesiredState: Codable, Equatable, Sendable {
     public var users: [String]
     public var wireguard: WireGuardSettings
     public var peers: [Peer]
+    public var dynDNS: DynDNSSettings
 
     public init(
         schemaVersion: Int = 1,
         features: FeatureFlags = FeatureFlags(),
         users: [String],
         wireguard: WireGuardSettings,
-        peers: [Peer] = []
+        peers: [Peer] = [],
+        dynDNS: DynDNSSettings = DynDNSSettings()
     ) {
         self.schemaVersion = schemaVersion
         self.features = features
         self.users = users
         self.wireguard = wireguard
         self.peers = peers
+        self.dynDNS = dynDNS
     }
 
     public init(from decoder: Decoder) throws {
@@ -175,6 +178,7 @@ public struct DesiredState: Codable, Equatable, Sendable {
         wireguard = try c.decodeIfPresent(WireGuardSettings.self, forKey: .wireguard)
             ?? WireGuardSettings(privateKey: "")
         peers = try c.decodeIfPresent([Peer].self, forKey: .peers) ?? []
+        dynDNS = try c.decodeIfPresent(DynDNSSettings.self, forKey: .dynDNS) ?? DynDNSSettings()
     }
 
     /// Initial state for a fresh installation. Server keys are generated here.
@@ -255,6 +259,7 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
     case invalidAddress(String)
     case invalidPort(Int)
     case invalidEndpoint(String)
+    case invalidDynDNS(String)
 
     public var errorDescription: String? {
         switch self {
@@ -263,6 +268,7 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
         case .invalidAddress(let value): return "Ungültige Tunneladresse: \(value)"
         case .invalidPort(let port): return "Ungültiger Port: \(port)"
         case .invalidEndpoint(let value): return "Ungültiger Endpoint: \(value)"
+        case .invalidDynDNS(let problem): return "DynDNS: \(problem)"
         }
     }
 }
@@ -290,6 +296,13 @@ extension DesiredState {
             throw StateValidationError.invalidEndpoint(endpoint)
         }
         copy.wireguard.endpoint = endpoint
+        copy.dynDNS.updateURL = dynDNS.trimmedUpdateURL
+        copy.dynDNS.username = dynDNS.trimmedUsername
+        copy.dynDNS.password = dynDNS.password
+        copy.dynDNS.hostname = dynDNS.trimmedHostname
+        if let problem = copy.dynDNS.validationError {
+            throw StateValidationError.invalidDynDNS(problem)
+        }
         for peer in copy.peers {
             guard Cidr4(peer.address + "/32") != nil else {
                 throw StateValidationError.invalidAddress(peer.address)

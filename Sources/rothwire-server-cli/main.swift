@@ -219,7 +219,11 @@ case "init":
 case "peer":
     guard let sub = arguments.first else { fail("Unterbefehl fehlt: peer list|add|conf|remove") }
     let resolvedEndpoint: (DesiredState) -> ResolvedEndpoint = { state in
-        WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: statusStore.load()?.endpoint)
+        WireGuardConfig.resolveEndpoint(
+            settings: state.wireguard,
+            info: statusStore.load()?.endpoint,
+            dynDNS: state.dynDNS
+        )
     }
     arguments.removeFirst()
     switch sub {
@@ -243,6 +247,8 @@ case "peer":
             let resolved = resolvedEndpoint(state)
             if state.wireguard.endpoint.isEmpty {
                 switch resolved.source {
+                case .dyndns:
+                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (DynDNS-Hostname)")
                 case .publicIP:
                     writeErr("Endpoint: \(resolved.host):\(resolved.port) (öffentliche IP, von aussen erreichbar)")
                 case .localIP:

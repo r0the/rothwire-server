@@ -88,6 +88,8 @@ public enum EndpointSource: String, Codable, Sendable {
     case publicIP
     /// Local IPv4 of this Mac, used while the public IP is not reachable.
     case localIP
+    /// Configured DynDNS hostname (wins while DynDNS is enabled).
+    case dyndns
     /// Fallback: the WireGuard address of the server (only works inside the tunnel).
     case wireguardIP
 
@@ -96,6 +98,7 @@ public enum EndpointSource: String, Codable, Sendable {
         case .manual: return "manuell"
         case .publicIP: return "öffentliche IP"
         case .localIP: return "lokale IP"
+        case .dyndns: return "DynDNS"
         case .wireguardIP: return "WireGuard-IP"
         }
     }
@@ -164,17 +167,25 @@ public enum WireGuardConfig {
     }
 
     /// Resolves the endpoint used in peer profiles:
-    /// 1. manual endpoint from the settings, if set,
-    /// 2. public IPv4 when it has been proven reachable from the internet,
-    /// 3. local IPv4 of this Mac otherwise,
-    /// 4. the server's WireGuard IP when nothing else is known.
+    /// 1. DynDNS hostname while DynDNS is enabled,
+    /// 2. manual endpoint from the settings, if set,
+    /// 3. public IPv4 when it has been proven reachable from the internet,
+    /// 4. local IPv4 of this Mac otherwise,
+    /// 5. the server's WireGuard IP when nothing else is known.
     public static func resolveEndpoint(
         settings: WireGuardSettings,
         publicIP: String?,
         localIP: String?,
-        publicReachable: Bool?
+        publicReachable: Bool?,
+        dynDNS: DynDNSSettings? = nil
     ) -> ResolvedEndpoint {
         let port = settings.listenPort
+        if let dynDNS, dynDNS.enabled {
+            let host = dynDNS.trimmedHostname
+            if !host.isEmpty, isValidEndpointHost(host) {
+                return ResolvedEndpoint(host: host, port: port, source: .dyndns)
+            }
+        }
         let explicit = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
         if !explicit.isEmpty {
             return ResolvedEndpoint(host: explicit, port: port, source: .manual)
@@ -188,12 +199,17 @@ public enum WireGuardConfig {
         return ResolvedEndpoint(host: defaultPeerEndpointHost(for: settings), port: port, source: .wireguardIP)
     }
 
-    public static func resolveEndpoint(settings: WireGuardSettings, info: EndpointInfo?) -> ResolvedEndpoint {
+    public static func resolveEndpoint(
+        settings: WireGuardSettings,
+        info: EndpointInfo?,
+        dynDNS: DynDNSSettings? = nil
+    ) -> ResolvedEndpoint {
         resolveEndpoint(
             settings: settings,
             publicIP: info?.publicIP,
             localIP: info?.localIP,
-            publicReachable: info?.publicReachable
+            publicReachable: info?.publicReachable,
+            dynDNS: dynDNS
         )
     }
 
@@ -249,7 +265,13 @@ public enum WireGuardConfig {
     ) -> String {
         let settings = state.wireguard
         let serverPublicKey = WireGuardKey.publicKey(fromPrivateKey: settings.privateKey) ?? "(ungültiger Server-Schlüssel)"
-        let resolved = endpoint ?? resolveEndpoint(settings: settings, publicIP: nil, localIP: nil, publicReachable: nil)
+        let resolved = endpoint ?? resolveEndpoint(
+            settings: settings,
+            publicIP: nil,
+            localIP: nil,
+            publicReachable: nil,
+            dynDNS: state.dynDNS
+        )
         let endpointHost = resolved.host
         let subnet: String
         if let cidr = Cidr4(settings.address) {
@@ -276,6 +298,8 @@ public enum WireGuardConfig {
             lines.append("# Kein öffentlicher Endpoint gesetzt: Standard ist die WireGuard-IP \(endpointHost).")
         case .localIP:
             lines.append("# Automatischer Endpoint: lokale IP (öffentliche IP nicht erreichbar).")
+        case .dyndns:
+            lines.append("# Automatischer Endpoint: DynDNS-Hostname \(endpointHost).")
         case .publicIP, .manual:
             break
         }

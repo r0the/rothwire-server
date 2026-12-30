@@ -60,6 +60,13 @@ final class FakeCommandRunner: CommandRunning, @unchecked Sendable {
     func didRun(_ executable: String, containing part: String) -> Bool {
         invocations.contains { $0.hasPrefix(executable) && $0.contains(part) }
     }
+
+    func recordedInput(for executable: String) -> String? {
+        lock.lock()
+        defer { lock.unlock() }
+        guard let entry = recorded.last(where: { $0.0 == executable }), let input = entry.2 else { return nil }
+        return String(decoding: input, as: UTF8.self)
+    }
 }
 
 func makeTempPaths() -> RothwirePaths {

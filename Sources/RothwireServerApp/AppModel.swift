@@ -71,8 +71,12 @@ final class AppModel: ObservableObject {
 
     /// Endpoint used in peer profiles: manual, public IP (when reachable) or local IP.
     var resolvedEndpoint: ResolvedEndpoint? {
-        guard let settings = state?.wireguard else { return nil }
-        return WireGuardConfig.resolveEndpoint(settings: settings, info: status?.endpoint)
+        guard let state else { return nil }
+        return WireGuardConfig.resolveEndpoint(
+            settings: state.wireguard,
+            info: status?.endpoint,
+            dynDNS: state.dynDNS
+        )
     }
 
     var endpointDisplay: String {
@@ -201,7 +205,17 @@ final class AppModel: ObservableObject {
         }
     }
 
-    func applySettings(users: String, endpoint: String, port: String, dns: String) -> String? {
+    func applySettings(
+        users: String,
+        endpoint: String,
+        port: String,
+        dns: String,
+        dynDNSEnabled: Bool,
+        dynDNSUpdateURL: String,
+        dynDNSUsername: String,
+        dynDNSPassword: String,
+        dynDNSHostname: String
+    ) -> String? {
         guard var state else { return "Kein Zustand geladen." }
         let parsedUsers = DesiredState.sanitizedUsers(users.split(separator: ",").map { String($0) })
         guard !parsedUsers.isEmpty else { return "Mindestens einen gültigen Benutzernamen angeben." }
@@ -212,10 +226,21 @@ final class AppModel: ObservableObject {
         if !trimmedEndpoint.isEmpty && !WireGuardConfig.isValidEndpointHost(trimmedEndpoint) {
             return "Ungültiger Endpoint: nur Hostname oder IP, ohne Port und Schema."
         }
+        let dynDNS = DynDNSSettings(
+            enabled: dynDNSEnabled,
+            updateURL: dynDNSUpdateURL.trimmingCharacters(in: .whitespacesAndNewlines),
+            username: dynDNSUsername.trimmingCharacters(in: .whitespacesAndNewlines),
+            password: dynDNSPassword,
+            hostname: dynDNSHostname.trimmingCharacters(in: .whitespacesAndNewlines)
+        )
+        if let problem = dynDNS.validationError {
+            return "DynDNS: \(problem)"
+        }
         state.users = parsedUsers
         state.wireguard.endpoint = trimmedEndpoint
         state.wireguard.listenPort = portNumber
         state.wireguard.dns = dns.trimmingCharacters(in: .whitespacesAndNewlines)
+        state.dynDNS = dynDNS
         self.state = state
         do {
             try stateStore.save(state)

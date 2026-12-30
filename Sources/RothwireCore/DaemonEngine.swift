@@ -18,6 +18,10 @@ public final class DaemonEngine {
     public var endpointRefreshInterval: TimeInterval = 300
     /// Retry interval while public or local IP could not be determined.
     public var endpointRetryInterval: TimeInterval = 60
+    /// Refresh interval for a successful DynDNS update.
+    public var dynDNSRefreshInterval: TimeInterval = 1800
+    /// Retry interval after a failed DynDNS update.
+    public var dynDNSRetryInterval: TimeInterval = 300
 
     private let startedAt = Date()
     private var stateData: Data?
@@ -48,6 +52,18 @@ public final class DaemonEngine {
     private var probeCheckedAt: Date?
     private var probeNextDue: Date?
     private var probePort: Int?
+    private struct DynDNSOutcome {
+        var ip: String
+        var ok: Bool
+        var message: String
+    }
+    private var dynDNSInFlight = false
+    private var pendingDynDNSOutcome: DynDNSOutcome?
+    private var dynDNSLastAttempt: Date?
+    private var dynDNSLastSuccess: Date?
+    private var dynDNSLastIP: String?
+    private var dynDNSLastOK: Bool?
+    private var dynDNSLastMessage: String?
     private var lastResolvedEndpoint: String?
     private var stopped = false
     private let stopLock = NSLock()
@@ -99,12 +115,18 @@ public final class DaemonEngine {
 
         if let state {
             refreshEndpointIfDue(state: state, now: now)
-            let resolved = WireGuardConfig.resolveEndpoint(settings: state.wireguard, info: currentEndpointInfo)
+            let resolved = WireGuardConfig.resolveEndpoint(
+                settings: state.wireguard,
+                info: currentEndpointInfo,
+                dynDNS: state.dynDNS
+            )
             let endpointKey = "\(resolved.host):\(resolved.port) (\(resolved.source.label))"
             if let lastResolvedEndpoint, lastResolvedEndpoint != endpointKey {
                 addEvent("Peer-Endpoint: \(endpointKey)", now: now)
             }
             lastResolvedEndpoint = endpointKey
+
+            refreshDynDNSIfDue(state: state, now: now)
 
             let wgOutcome = supervisor.tick(state: state)
             record(wgOutcome, now: now)
@@ -131,6 +153,7 @@ public final class DaemonEngine {
                     runtime: lastRuntime,
                     wireguardLastError: supervisor.lastError,
                     endpoint: currentEndpointInfo,
+                    dyndns: currentDynDNSStatus(for: state),
                     isRoot: geteuid() == 0,
                     now: now
                 )
@@ -224,6 +247,85 @@ public final class DaemonEngine {
         }
     }
 
+    private func currentDynDNSStatus(for state: DesiredState) -> DynDNSStatus? {
+        guard state.dynDNS.enabled else { return nil }
+        return DynDNSStatus(
+            hostname: state.dynDNS.trimmedHostname,
+            lastAttemptAt: dynDNSLastAttempt,
+            lastSuccessAt: dynDNSLastSuccess,
+            ip: dynDNSLastIP,
+            ok: dynDNSLastOK,
+            message: dynDNSLastMessage
+        )
+    }
+
+    /// Updates the configured DynDNS hostname when the public IP changed, the
+    /// refresh interval elapsed or the last attempt failed. Runs off the main loop.
+    private func refreshDynDNSIfDue(state: DesiredState, now: Date) {
+        let settings = state.dynDNS
+        guard state.features.wireguard, settings.enabled, settings.validationError == nil else { return }
+        guard let publicIP = probePublicIP else { return }
+
+        var appliedOK: Bool?
+        var appliedIP: String?
+        var appliedMessage: String?
+        var previousOK: Bool?
+        var previousIP: String?
+
+        probeLock.lock()
+        if let outcome = pendingDynDNSOutcome {
+            pendingDynDNSOutcome = nil
+            previousOK = dynDNSLastOK
+            previousIP = dynDNSLastIP
+            dynDNSLastAttempt = now
+            dynDNSLastOK = outcome.ok
+            dynDNSLastMessage = outcome.message
+            dynDNSLastIP = outcome.ip
+            if outcome.ok { dynDNSLastSuccess = now }
+            appliedOK = outcome.ok
+            appliedIP = outcome.ip
+            appliedMessage = outcome.message
+        }
+        let due: Bool
+        if dynDNSInFlight {
+            due = false
+        } else if let lastAttempt = dynDNSLastAttempt {
+            if dynDNSLastIP != publicIP {
+                due = true
+            } else {
+                let interval = dynDNSLastOK == false ? dynDNSRetryInterval : dynDNSRefreshInterval
+                due = now.timeIntervalSince(lastAttempt) >= interval
+            }
+        } else {
+            due = true
+        }
+        if due { dynDNSInFlight = true }
+        probeLock.unlock()
+
+        if let appliedOK {
+            if appliedOK {
+                if previousOK != true || previousIP != appliedIP {
+                    addEvent("DynDNS aktualisiert: \(settings.trimmedHostname) → \(appliedIP ?? "?")", now: now)
+                }
+            } else if previousOK != false || previousIP != appliedIP {
+                addEvent("DynDNS-Update fehlgeschlagen: \(appliedMessage ?? "unbekannter Fehler")", now: now, isError: true)
+            }
+        }
+        guard due else { return }
+
+        let updater = DynDNSUpdater(runner: runner)
+        let settingsCopy = settings
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            let result = updater.update(settings: settingsCopy, ip: publicIP)
+            let outcome = DynDNSOutcome(ip: publicIP, ok: result.ok, message: result.message)
+            guard let self else { return }
+            self.probeLock.lock()
+            self.pendingDynDNSOutcome = outcome
+            self.dynDNSInFlight = false
+            self.probeLock.unlock()
+        }
+    }
+
     // MARK: - State loading
 
     private func loadStateIfChanged(now: Date) {
@@ -300,7 +402,8 @@ public final class DaemonEngine {
             recentEvents: Array(events.suffix(25).reversed()),
             latestReconcile: latestReconcile,
             wireguard: lastRuntime,
-            endpoint: state == nil ? nil : currentEndpointInfo
+            endpoint: state == nil ? nil : currentEndpointInfo,
+            dyndns: state.map { currentDynDNSStatus(for: $0) } ?? nil
         )
         do {
             try statusStore.save(snapshot)
