@@ -113,14 +113,14 @@ final class AppModel: ObservableObject {
     }
 
     @discardableResult
-    func save() -> Bool {
-        guard let state, apiReachable else {
+    private func saveCandidate(_ candidate: DesiredState) -> DaemonAPIState? {
+        guard apiReachable else {
             saveError = "Daemon-API nicht verfügbar"
-            return false
+            return nil
         }
         do {
             let updated = try apiClient.setState(
-                state,
+                candidate,
                 expectedRevision: stateRevision,
                 createOnly: !stateExists
             )
@@ -128,11 +128,21 @@ final class AppModel: ObservableObject {
             stateRevision = updated.revision
             stateExists = updated.exists
             saveError = nil
-            return true
+            return updated
         } catch {
             saveError = error.localizedDescription
+            loadStateFromDisk()
+            return nil
+        }
+    }
+
+    @discardableResult
+    func save() -> Bool {
+        guard let state else {
+            saveError = "Kein Zustand geladen."
             return false
         }
+        return saveCandidate(state) != nil
     }
 
     // MARK: - Actions
@@ -143,19 +153,22 @@ final class AppModel: ObservableObject {
                 saveError = "Der vorhandene Zustand konnte nicht sicher gelesen werden"
                 return
             }
-            state = DesiredState.initial(currentUser: NSUserName(), enableAll: true)
-        } else {
-            state?.features = FeatureFlags(ssh: true, vnc: true, wireguard: true, opencode: true)
+            let initial = DesiredState.initial(currentUser: NSUserName(), enableAll: true)
+            _ = saveCandidate(initial)
+            return
         }
-        if state?.users.isEmpty == true {
-            state?.users = [NSUserName()]
+        var candidate = state!
+        candidate.features = FeatureFlags(ssh: true, vnc: true, wireguard: true, opencode: true)
+        if candidate.users.isEmpty {
+            candidate.users = [NSUserName()]
         }
-        save()
+        _ = saveCandidate(candidate)
     }
 
     func setFeature(_ feature: Feature, _ enabled: Bool) {
-        state?.features[feature] = enabled
-        save()
+        guard var candidate = state else { return }
+        candidate.features[feature] = enabled
+        _ = saveCandidate(candidate)
     }
 
     func binding(for feature: Feature) -> Binding<Bool> {
@@ -237,8 +250,7 @@ final class AppModel: ObservableObject {
         state.wireguard.endpoint = trimmedEndpoint
         state.wireguard.listenPort = portNumber
         state.wireguard.dns = dns.trimmingCharacters(in: .whitespacesAndNewlines)
-        self.state = state
-        guard save() else {
+        guard saveCandidate(state) != nil else {
             return saveError ?? "Speichern fehlgeschlagen."
         }
         return nil
@@ -263,8 +275,7 @@ final class AppModel: ObservableObject {
             return "DynDNS: \(problem)"
         }
         state.dynDNS = dynDNS
-        self.state = state
-        guard save() else {
+        guard saveCandidate(state) != nil else {
             return saveError ?? "Speichern fehlgeschlagen."
         }
         return nil
@@ -273,19 +284,21 @@ final class AppModel: ObservableObject {
     func addPeer(name: String) -> String? {
         guard var current = state else { return "Zuerst einrichten." }
         do {
-            let peer = try current.addPeer(name: name)
-            state = current
-            guard save() else { return saveError ?? "Speichern fehlgeschlagen." }
-            _ = peer
+            _ = try current.addPeer(name: name)
+            guard saveCandidate(current) != nil else {
+                return saveError ?? "Speichern fehlgeschlagen."
+            }
             return nil
         } catch {
             return error.localizedDescription
         }
     }
 
-    func removePeer(_ peer: Peer) {
-        state?.removePeer(id: peer.id)
-        save()
+    @discardableResult
+    func removePeer(_ peer: Peer) -> Bool {
+        guard var current = state else { return false }
+        current.removePeer(id: peer.id)
+        return saveCandidate(current) != nil
     }
 
     func clientConf(for peer: Peer) -> String {

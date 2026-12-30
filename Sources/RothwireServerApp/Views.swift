@@ -864,8 +864,9 @@ struct ClientDetailSheet: View {
         .frame(width: 700)
         .confirmationDialog("Client „\(peer.name)“ entfernen?", isPresented: $confirmDelete) {
             Button("Entfernen", role: .destructive) {
-                model.removePeer(peer)
-                dismiss()
+                if model.removePeer(peer) {
+                    dismiss()
+                }
             }
             Button("Abbrechen", role: .cancel) {}
         } message: {
