@@ -1,5 +1,5 @@
 #!/bin/sh
-# Postinstall für Rothwire Server. Läuft als root.
+# Postinstall for Rothwire Server. Runs as root.
 set -u
 
 PLIST="/Library/LaunchDaemons/dev.r0the.rothwire.serverd.plist"
@@ -11,7 +11,7 @@ STATUS_DIR="/Library/Application Support/Rothwire Server"
 CLI="/Applications/Rothwire Server.app/Contents/MacOS/rothwire-server"
 LABEL="dev.r0the.rothwire.serverd"
 
-# --- Migration der früheren Installation „Remote Access“ (<= 0.1.6) ---
+# --- Migrate a previous "Remote Access" installation (<= 0.1.6) ---
 OLD_PLIST=""
 for candidate in /Library/LaunchDaemons/*remote-accessd.plist; do
     if [ -f "$candidate" ]; then
@@ -26,7 +26,7 @@ if [ -n "$OLD_PLIST" ] || [ -d "/Applications/RemoteAccess.app" ] || [ -d "$OLD_
         launchctl bootout system "$OLD_PLIST" >/dev/null 2>&1 || true
     fi
     sleep 1
-    # Falls der alte Dienst seinen wireguard-go nicht mehr beendet hat.
+    # In case the old daemon did not stop its wireguard-go child.
     pkill -f "/Library/PrivilegedHelperTools/remote-access/tools/wireguard-go" >/dev/null 2>&1 || true
     sleep 1
     [ -n "$OLD_PLIST" ] && rm -f "$OLD_PLIST"
@@ -47,27 +47,27 @@ launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
 launchctl enable "system/$LABEL" >/dev/null 2>&1 || true
 launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true
 
-# CLI auf den PATH legen.
+# Put the CLI on PATH.
 mkdir -p /usr/local/bin >/dev/null 2>&1 || true
 if [ -d /usr/local/bin ]; then
     ln -sf "$CLI" /usr/local/bin/rothwire-server >/dev/null 2>&1 || true
 fi
 
-# Erstkonfiguration: alle Features an, angegebene Benutzer. Läuft als der
-# Zielbenutzer, damit die Zustandsdatei ihm gehört.
+# First-time setup: enable all features for the given users. Runs as the
+# target user so the state file belongs to that user.
 if [ ! -f "$STATE_DIR/state.json" ] && [ -x "$CLI" ]; then
     /usr/bin/sudo -u "$USER_NAME" "$CLI" init --users "$USERS" --enable >/dev/null 2>&1 || true
 fi
 
-# Besitz und Rechte der Zustandsdatei sicherstellen (auch nach Migration).
+# Ensure ownership and permissions of the state directory (also after migration).
 if [ -d "$STATE_DIR" ]; then
     chown -R "$USER_NAME":staff "$STATE_DIR" >/dev/null 2>&1 || true
     chmod 700 "$STATE_DIR" >/dev/null 2>&1 || true
     find "$STATE_DIR" -type f -exec chmod 600 {} + >/dev/null 2>&1 || true
 fi
 
-# Der Dienst liest die Zustandsdatei beim nächsten Durchlauf; Statusverzeichnis
-# anlegen, damit die App sofort etwas findet.
+# The daemon picks up the state on its next run; create the status directory
+# so the app finds something right away.
 mkdir -p "$STATUS_DIR"
 chmod 755 "$STATUS_DIR" >/dev/null 2>&1 || true
 

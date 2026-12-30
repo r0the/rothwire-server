@@ -16,7 +16,7 @@ VERSION="${1:-$(tr -d '[:space:]' < VERSION)}"
 
 APP_DIR="build/Rothwire Server.app"
 [ -f Resources/RothwireServer.icns ] || {
-    printf 'make-bundle: Resources/RothwireServer.icns fehlt (scripts/make-icon.sh ausführen)\n' >&2
+    printf 'make-bundle: Resources/RothwireServer.icns is missing (run scripts/make-icon.sh)\n' >&2
     exit 1
 }
 
@@ -41,4 +41,4 @@ sed -e "s/\$(MARKETING_VERSION)/$VERSION/" \
     Resources/Info.plist > "$APP_DIR/Contents/Info.plist"
 plutil -lint "$APP_DIR/Contents/Info.plist"
 codesign --force --sign - "$APP_DIR"
-echo "Built $APP_DIR (version $VERSION, ad-hoc signiert)"
+echo "Built $APP_DIR (version $VERSION, ad-hoc signed)"

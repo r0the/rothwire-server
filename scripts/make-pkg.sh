@@ -4,9 +4,9 @@
 #
 # Usage: scripts/make-pkg.sh [VERSION] [APP_PATH] [OUTPUT_PKG]
 # Umgebungsvariablen:
-#   ROTHWIRE_USER  Benutzer, dessen Zustandsdatei der Dienst liest (Standard: aktueller Benutzer)
-#   ROTHWIRE_USERS Kommagetrennte Benutzer für die Erstkonfiguration (Standard: ROTHWIRE_USER)
-#   ROTHWIRE_INTERVAL Prüfintervall des Dienstes in Sekunden (Standard: 5)
+#   ROTHWIRE_USER  user whose state file the daemon reads (default: current user)
+#   ROTHWIRE_USERS comma-separated users for the initial setup (default: ROTHWIRE_USER)
+#   ROTHWIRE_INTERVAL check interval of the daemon in seconds (default: 5)
 set -eu
 cd "$(dirname "$0")/.."
 
@@ -78,5 +78,5 @@ productbuild \
     --package-path "$stage" \
     "$OUTPUT" >/dev/null
 
-printf 'Built %s (version %s, Benutzer %s, Benutzerliste %s, Intervall %ss)\n' \
+printf 'Built %s (version %s, user %s, users %s, interval %ss)\n' \
     "$OUTPUT" "$VERSION" "$ROTHWIRE_USER" "$ROTHWIRE_USERS" "$ROTHWIRE_INTERVAL"
