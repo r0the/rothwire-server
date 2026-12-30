@@ -8,7 +8,7 @@
     <array>
         <string>/Applications/Rothwire Server.app/Contents/MacOS/rothwire-serverd</string>
         <string>--owner</string>
-        <string>@USER@</string>
+        <string>@OWNER@</string>
         <string>--tools</string>
         <string>/Library/PrivilegedHelperTools/rothwire-server/tools</string>
         <string>--status</string>

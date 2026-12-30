@@ -3,11 +3,8 @@
 set -u
 
 PLIST="/Library/LaunchDaemons/dev.r0the.rothwire.serverd.plist"
-USER_NAME="@USER@"
 USERS="@USERS@"
-USER_HOME="/Users/$USER_NAME"
 STATE_DIR="/Library/Application Support/Rothwire Server/state"
-LEGACY_STATE_DIR="$USER_HOME/Library/Application Support/Rothwire Server"
 STATUS_DIR="/Library/Application Support/Rothwire Server"
 BACKUP_DIR="$STATUS_DIR/backups"
 CLI="/Applications/Rothwire Server.app/Contents/MacOS/rothwire-server"
@@ -19,9 +16,52 @@ fail() {
     exit 1
 }
 
-if ! id -u "$USER_NAME" >/dev/null 2>&1; then
-    fail "API owner does not exist: $USER_NAME"
+# Select the API owner on each device. An explicit owner is useful for
+# unattended installation; otherwise use the local console user.
+if [ -n "${ROTHWIRE_OWNER:-}" ]; then
+    OWNER_NAME="$ROTHWIRE_OWNER"
+else
+    OWNER_NAME=$(stat -f %Su /dev/console 2>/dev/null || true)
 fi
+if [ -z "$OWNER_NAME" ]; then
+    fail "could not determine API owner; set ROTHWIRE_OWNER"
+fi
+if ! printf '%s\n' "$OWNER_NAME" | grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]{0,63}$'; then
+    fail "invalid API owner: $OWNER_NAME"
+fi
+if ! id -u "$OWNER_NAME" >/dev/null 2>&1; then
+    fail "API owner does not exist: $OWNER_NAME"
+fi
+if [ "$OWNER_NAME" = "root" ] && [ -z "${ROTHWIRE_OWNER:-}" ]; then
+    fail "could not determine a non-root API owner; set ROTHWIRE_OWNER"
+fi
+USER_NAME="$OWNER_NAME"
+OWNER_HOME=$(dscl . -read "/Users/$OWNER_NAME" NFSHomeDirectory 2>/dev/null | sed -n 's/^ *NFSHomeDirectory: //p')
+if [ -z "$OWNER_HOME" ]; then
+    OWNER_HOME="/Users/$OWNER_NAME"
+fi
+USER_HOME="$OWNER_HOME"
+LEGACY_STATE_DIR="$USER_HOME/Library/Application Support/Rothwire Server"
+if [ -z "$USERS" ]; then
+    USERS="$OWNER_NAME"
+fi
+if ! printf '%s\n' "$USERS" | grep -Eq '^[A-Za-z_][A-Za-z0-9_.-]{0,63}(,[A-Za-z_][A-Za-z0-9_.-]{0,63})*$'; then
+    fail "invalid initial users: $USERS"
+fi
+OLD_IFS=$IFS
+IFS=,
+for access_user in $USERS; do
+    if ! id -u "$access_user" >/dev/null 2>&1; then
+        fail "initial user does not exist: $access_user"
+    fi
+done
+IFS=$OLD_IFS
+
+# Materialize the owner only in the installed launchd plist. The package itself
+# remains device-independent.
+PLIST_TMP="$PLIST.dynamic-owner.tmp"
+sed -e "s/@OWNER@/$OWNER_NAME/g" "$PLIST" > "$PLIST_TMP" || fail "could not generate launchd plist"
+mv "$PLIST_TMP" "$PLIST" || fail "could not activate launchd plist"
 
 mkdir -p "$BACKUP_DIR" || fail "could not create backup directory"
 chown root:wheel "$BACKUP_DIR" || fail "could not set backup owner"

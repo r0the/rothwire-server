@@ -56,7 +56,7 @@ Zugriff: SSH und VNC sind im LAN und über WireGuard erreichbar. Eine Beschränk
 
 ## Sicherheitsmodell
 
-Der Daemon läuft als root und liest den root-eigenen Zustand aus dem Systemverzeichnis. App und CLI ändern ihn ausschließlich über die lokale Daemon-API; der Server prüft vor jeder Anfrage die Peer-UID des konfigurierten Owners. Der Daemon validiert den Zustand streng (Benutzernamen, Schlüssel, Adressen, Ports) und schreibt nur benannte, verwaltete Dateien. Die WireGuard-Schlüssel und das DynDNS-Passwort liegen in der `0600`-Zustandsdatei (Server-Key zusätzlich in `wg0.conf` mit `0600` root); eine Keychain wird nicht verwendet, damit sich alles im Terminal nachvollziehen lässt. Zugangsdaten und Update-URL werden dem `curl`-Aufruf per STDIN-Konfiguration übergeben, nicht als Kommandozeilenargument; der Status-Snapshot enthält keine Zugangsdaten.
+Der Daemon läuft als root und liest den root-eigenen Zustand aus dem Systemverzeichnis. App und CLI ändern ihn ausschließlich über die lokale Daemon-API; der Server prüft vor jeder Anfrage die Peer-UID des bei der Installation gewählten Owners. Der Daemon validiert den Zustand streng (Benutzernamen, Schlüssel, Adressen, Ports) und schreibt nur benannte, verwaltete Dateien. Die WireGuard-Schlüssel und das DynDNS-Passwort liegen in der `0600`-Zustandsdatei (Server-Key zusätzlich in `wg0.conf` mit `0600` root); eine Keychain wird nicht verwendet, damit sich alles im Terminal nachvollziehen lässt. Zugangsdaten und Update-URL werden dem `curl`-Aufruf per STDIN-Konfiguration übergeben, nicht als Kommandozeilenargument; der Status-Snapshot enthält keine Zugangsdaten.
 
 ## Bauen und testen
 
@@ -66,9 +66,11 @@ Voraussetzungen: Xcode (SwiftUI-Makros), macOS 14+ (Liquid Glass ab macOS 26, da
 swift build
 swift test
 ./scripts/make-bundle.sh                      # build/Rothwire Server.app (ad-hoc signiert)
-ROTHWIRE_USER=alice ROTHWIRE_USERS=alice,bob ./scripts/make-pkg.sh  # build/RothwireServer-<version>.pkg
+./scripts/make-pkg.sh                      # build/RothwireServer-<version>.pkg
 sudo installer -pkg build/RothwireServer-<version>.pkg -target /
 ```
+
+Der API-Owner wird bei der Installation über `ROTHWIRE_OWNER` oder den Console-Benutzer bestimmt; das Paket enthält keinen festen Build-Benutzer.
 
 `scripts/make-icon.sh` erzeugt `Resources/RothwireServer.icns` aus `app-icon.svg` (benötigt Homebrew `cairo`; der fertige `.icns` liegt im Repo). Das Paket ist wie die App nur ad-hoc signiert und für den lokalen Einsatz gedacht.
 
