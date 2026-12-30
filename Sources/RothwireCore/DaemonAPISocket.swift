@@ -5,6 +5,13 @@ enum DaemonAPISocket {
     static let maximumFrameSize = 1_048_576
     static let timeout = TimeInterval(2)
 
+    /// Disable SIGPIPE for this socket so a disconnected peer results in an
+    /// EPIPE error instead of terminating the daemon or app.
+    static func disableSIGPIPE(on fd: Int32) {
+        var enabled: Int32 = 1
+        _ = setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &enabled, socklen_t(MemoryLayout<Int32>.size))
+    }
+
     private struct PeerCredHeader {
         var version: UInt32
         var uid: uid_t

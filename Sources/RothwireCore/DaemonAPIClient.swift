@@ -49,6 +49,7 @@ public struct DaemonAPIClient {
             throw DaemonAPIError.unavailable("Socket konnte nicht erstellt werden")
         }
         defer { close(fd) }
+        DaemonAPISocket.disableSIGPIPE(on: fd)
         try DaemonAPISocket.connectSocket(fd, to: socketURL)
         try DaemonAPISocket.writeFrame(request, to: fd)
         let response: DaemonAPIResponse = try DaemonAPISocket.readFrame(

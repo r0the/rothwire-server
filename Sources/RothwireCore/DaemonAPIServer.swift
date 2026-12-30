@@ -15,6 +15,10 @@ public final class DaemonAPIServer {
     private var listener: Int32 = -1
     private var stopped = false
     private let queue = DispatchQueue(label: "dev.r0the.rothwire.serverd.api")
+    private let connectionQueue = DispatchQueue(
+        label: "dev.r0the.rothwire.serverd.api.connections",
+        attributes: .concurrent
+    )
 
     public init(
         engine: DaemonEngine,
@@ -46,6 +50,7 @@ public final class DaemonAPIServer {
         guard fd >= 0 else {
             throw DaemonAPIError.ioError("Socket konnte nicht erstellt werden")
         }
+        DaemonAPISocket.disableSIGPIPE(on: fd)
         do {
             try DaemonAPISocket.bindSocket(fd, to: socketURL)
             guard listen(fd, 16) == 0 else {
@@ -89,7 +94,10 @@ public final class DaemonAPIServer {
                 if errno == EBADF || errno == EINVAL { break }
                 continue
             }
-            handle(connection)
+            DaemonAPISocket.disableSIGPIPE(on: connection)
+            connectionQueue.async { [weak self] in
+                self?.handle(connection)
+            }
         }
     }
 

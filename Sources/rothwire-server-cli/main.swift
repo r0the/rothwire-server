@@ -1,6 +1,8 @@
+import Darwin
 import Foundation
 import RothwireCore
 
+signal(SIGPIPE, SIG_IGN)
 let paths = RothwirePaths.default()
 let apiClient = DaemonAPIClient()
 let statusStore = StatusStore(paths: paths)

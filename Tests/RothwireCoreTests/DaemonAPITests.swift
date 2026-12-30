@@ -1,3 +1,4 @@
+import Darwin
 import XCTest
 @testable import RothwireCore
 
@@ -166,6 +167,30 @@ final class DaemonAPITests: XCTestCase {
                 "Zugriff verweigert: Administratorrechte in der admin-Gruppe erforderlich"
             )
         }
+    }
+
+    func testServerSurvivesDisconnectedClient() throws {
+        let engine = DaemonEngine(paths: makeTempPaths(), runner: FakeCommandRunner())
+        let currentUser = try self.currentUser()
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/usr/bin/id", ["-Gn", currentUser.name], "staff admin\n")
+        let socketURL = URL(fileURLWithPath: NSTemporaryDirectory())
+            .appendingPathComponent("ra-api-\(UUID().uuidString).sock")
+        let server = DaemonAPIServer(engine: engine, runner: runner, socketURL: socketURL)
+        try server.start()
+        defer { server.stop() }
+
+        let fd = socket(AF_UNIX, Int32(SOCK_STREAM), 0)
+        XCTAssertGreaterThanOrEqual(fd, 0)
+        if fd >= 0 {
+            try DaemonAPISocket.connectSocket(fd, to: socketURL)
+            close(fd)
+        }
+        usleep(150_000)
+
+        let client = DaemonAPIClient(socketURL: socketURL)
+        let state = try client.getState()
+        XCTAssertFalse(state.exists)
     }
 
     private func currentUser() throws -> (uid: uid_t, name: String) {

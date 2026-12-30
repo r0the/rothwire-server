@@ -87,6 +87,7 @@ do {
     exit(1)
 }
 
+signal(SIGPIPE, SIG_IGN)
 signal(SIGTERM, SIG_IGN)
 signal(SIGINT, SIG_IGN)
 let signalQueue = DispatchQueue(label: "dev.r0the.rothwire.serverd.signals")
