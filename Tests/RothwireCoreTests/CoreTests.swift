@@ -133,6 +133,13 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(DesiredState.slug(for: "!!!"), "peer")
     }
 
+    func testDefaultPathsUseRothwireServerDirectories() {
+        let home = URL(fileURLWithPath: "/Users/alice", isDirectory: true)
+        let paths = RothwirePaths.default(home: home)
+        XCTAssertEqual(paths.stateFileURL.path, "/Users/alice/Library/Application Support/Rothwire Server/state.json")
+        XCTAssertEqual(paths.statusFileURL.path, "/Library/Application Support/Rothwire Server/status.json")
+    }
+
     func testStateStoreWritesPrivateFile() throws {
         let paths = makeTempPaths()
         let store = StateStore(paths: paths)

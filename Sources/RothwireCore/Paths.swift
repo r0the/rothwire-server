@@ -13,7 +13,7 @@ public struct RothwirePaths: Sendable {
 
     public init(
         stateDirectory: URL,
-        statusDirectory: URL = URL(fileURLWithPath: "/Library/Application Support/Rothwire", isDirectory: true),
+        statusDirectory: URL = URL(fileURLWithPath: "/Library/Application Support/Rothwire Server", isDirectory: true),
         toolsDirectory: URL = URL(fileURLWithPath: "/Library/PrivilegedHelperTools/rothwire-server/tools", isDirectory: true),
         wireguardDirectory: URL = URL(fileURLWithPath: "/etc/wireguard", isDirectory: true),
         sshConfigDirectory: URL = URL(fileURLWithPath: "/etc/ssh/sshd_config.d", isDirectory: true),

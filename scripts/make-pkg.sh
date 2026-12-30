@@ -52,6 +52,7 @@ chmod 755 "$stage/root/Library/PrivilegedHelperTools/rothwire-server/tools/wireg
 sed -e "s/@USER@/$ROTHWIRE_USER/g" -e "s/@INTERVAL@/$ROTHWIRE_INTERVAL/g" \
     Resources/dev.r0the.rothwire.serverd.plist.in \
     > "$stage/root/Library/LaunchDaemons/$DAEMON_LABEL.plist"
+chmod 644 "$stage/root/Library/LaunchDaemons/$DAEMON_LABEL.plist"
 plutil -lint "$stage/root/Library/LaunchDaemons/$DAEMON_LABEL.plist" >/dev/null
 
 sed -e "s/@USER@/$ROTHWIRE_USER/g" -e "s/@USERS@/$ROTHWIRE_USERS/g" \

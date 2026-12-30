@@ -7,6 +7,8 @@
 - Work on the `main` branch only for now; do not create feature branches unless
   explicitly asked.
 - Keep `main` green: run `swift test` before committing.
+- Bump the version for every new build: `VERSION` and `rothwireVersion` in
+  `Sources/RothwireCore/Models.swift`.
 - Do not commit build artifacts (`build/`, `.build/`).
 - This repository is public: no personal data, local paths, host names,
   credentials or internal planning notes. Use neutral examples (`alice`, `bob`,

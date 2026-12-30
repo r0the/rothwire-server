@@ -42,10 +42,49 @@ if [ -n "$OLD_PLIST" ] || [ -d "/Applications/RemoteAccess.app" ] || [ -d "$OLD_
     fi
 fi
 
-# Neuen Dienst laden (alte Instanz zuerst entladen).
-launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
-launchctl enable "system/$LABEL" >/dev/null 2>&1 || true
-launchctl bootstrap system "$PLIST" >/dev/null 2>&1 || launchctl kickstart -k "system/$LABEL" >/dev/null 2>&1 || true
+# Neuen Dienst laden (alte Instanz zuerst entladen und deren Ende abwarten,
+# sonst schlägt bootstrap während des laufenden Teardowns fehl).
+DOMAIN="system/$LABEL"
+
+# launchd akzeptiert nur Plists, die nicht von Gruppe/Anderen beschreibbar sind.
+chown root:wheel "$PLIST" >/dev/null 2>&1 || true
+chmod 644 "$PLIST" >/dev/null 2>&1 || true
+
+stop_service() {
+    launchctl bootout "$DOMAIN" >/dev/null 2>&1 || true
+    launchctl bootout system "$PLIST" >/dev/null 2>&1 || true
+    i=0
+    while launchctl print "$DOMAIN" >/dev/null 2>&1; do
+        i=$((i + 1))
+        if [ "$i" -ge 20 ]; then
+            break
+        fi
+        sleep 1
+    done
+}
+
+start_service() {
+    launchctl enable "$DOMAIN" >/dev/null 2>&1 || true
+    i=0
+    err=""
+    while [ "$i" -lt 10 ]; do
+        if err=$(launchctl bootstrap system "$PLIST" 2>&1); then
+            launchctl kickstart -k "$DOMAIN" >/dev/null 2>&1 || true
+            return 0
+        fi
+        if launchctl print "$DOMAIN" >/dev/null 2>&1; then
+            launchctl kickstart -k "$DOMAIN" >/dev/null 2>&1 || true
+            return 0
+        fi
+        i=$((i + 1))
+        sleep 1
+    done
+    printf 'rothwire postinstall: launchctl bootstrap failed: %s\n' "$err" >&2
+    launchctl kickstart -k "$DOMAIN" >/dev/null 2>&1 || true
+}
+
+stop_service
+start_service
 
 # Put the CLI on PATH.
 mkdir -p /usr/local/bin >/dev/null 2>&1 || true
