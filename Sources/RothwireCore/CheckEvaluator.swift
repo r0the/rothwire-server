@@ -405,9 +405,10 @@ public struct CheckEvaluator: Sendable {
 
         // Endpoint for client profiles.
         if state.wireguard.endpoint.isEmpty {
+            let fallback = WireGuardConfig.defaultPeerEndpointHost(for: state.wireguard)
             out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .warning,
-                            desired: "öffentlicher Hostname oder IP", actual: "nicht gesetzt",
-                            hint: "In den Einstellungen eintragen; eine DynDNS-Anbindung folgt später."))
+                            desired: "öffentlicher Hostname oder IP", actual: "nicht gesetzt (Standard: \(fallback))",
+                            hint: "Peer-Profile verwenden die WireGuard-IP \(fallback). Für Zugriff von außerhalb in den Einstellungen einen öffentlichen Hostnamen oder eine IP eintragen; eine DynDNS-Anbindung folgt später."))
         } else {
             out.append(make("wg.endpoint", "WireGuard", "Endpoint für Peer-Profile", feature: .wireguard, state: .ok,
                             desired: "öffentlicher Hostname oder IP", actual: state.wireguard.endpoint))

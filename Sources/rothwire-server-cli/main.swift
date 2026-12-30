@@ -238,7 +238,8 @@ case "peer":
             saveState(state)
             writeErr("Peer „\(peer.name)“ angelegt: \(peer.address)/32")
             if state.wireguard.endpoint.isEmpty {
-                writeErr("Hinweis: Endpoint ist noch nicht gesetzt – Client-Profile enthalten den Platzhalter 192.0.2.1.")
+                let fallback = WireGuardConfig.defaultPeerEndpointHost(for: state.wireguard)
+                writeErr("Hinweis: Endpoint ist noch nicht gesetzt – Client-Profile verwenden die WireGuard-IP \(fallback).")
             }
             print(WireGuardConfig.renderClientConf(state, peer: peer), terminator: "")
         } catch {

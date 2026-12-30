@@ -11,15 +11,15 @@ Der Name ist bewusst „Server“: Die App ist der Server-Teil einer kleinen Pro
 | `RothwireCore` | Zustand, Checks, Reconciliation, WireGuard-Konfiguration und -Supervisor, Statusmodell. Ohne UI. |
 | `rothwire-serverd` | LaunchDaemon (root). Einziger privilegierter Prozess: liest den Zustand, setzt ihn um, startet/supervisiert `wireguard-go`, schreibt den Status. |
 | `rothwire-server` | CLI mit denselben Funktionen für Terminal und Diagnose. |
-| `Rothwire Server.app` | SwiftUI-Menüleisten-App (ungesprivilegiert): Übersicht, Schalter, Checks, Peers mit QR-Code/`.conf`, Einstellungen. |
+| `Rothwire Server.app` | SwiftUI-Menüleisten-App (ungesprivilegiert): Seitenleiste mit SSH, VNC, WireGuard, Peers und Einstellungen; Liquid-Glass-Oberfläche (ab macOS 26, davor Material-Fallback). |
 | `RothwireServer-<version>.pkg` | Installer: App nach `/Applications`, Dienst, LaunchDaemon, gebündelte WireGuard-Werkzeuge. |
 
 ## Bedienung
 
 1. Paket installieren (Administratorkonto nötig). Der Installer legt den Zustand mit allen drei Features an und startet den Dienst. Eine ältere Installation namens „Remote Access“ wird dabei übernommen und entfernt.
-2. `Rothwire Server` öffnen. Die **Übersicht** zeigt pro Feature einen Schalter und darunter alle Checks mit Sollwert, Istwert und Hinweis. „Jetzt prüfen & reparieren“ stößt den Dienst sofort an.
-3. Unter **Peers** Geräte anlegen: Schlüsselpaar und nächste freie Adresse werden erzeugt, das Profil erscheint als QR-Code und Standard-`.conf` (importierbar in der offiziellen WireGuard-App) und kann kopiert oder gesichert werden.
-4. Unter **Einstellungen** Benutzer (SSH- und VNC-Zugriff), Endpoint, UDP-Port und optionalen Client-DNS pflegen. Der Endpoint ist aktuell manuell; eine DynDNS-Anbindung ist noch nicht eingebaut.
+2. `Rothwire Server` öffnen. Die Seitenleiste führt zu **SSH**, **VNC** und **WireGuard**. Jede Seite zeigt den Schalter des Features und alle zugehörigen Checks mit Sollwert, Istwert und Hinweis. „Jetzt prüfen & reparieren“ in der Seitenleiste stößt den Dienst sofort an.
+3. Unter **Peers** Geräte anlegen: Schlüsselpaar und nächste freie Adresse werden erzeugt, das Profil erscheint als QR-Code und Standard-`.conf` (importierbar in der offiziellen WireGuard-App) und kann kopiert oder gesichert werden. Ohne konfigurierten Endpoint verwenden die Profile standardmässig die WireGuard-IP des Servers (`10.77.0.1`).
+4. Unter **Einstellungen** Benutzer (SSH- und VNC-Zugriff), Endpoint, UDP-Port und optionalen Client-DNS pflegen; dort stehen auch die System- und macOS-Checks. Der Endpoint ist aktuell manuell; eine DynDNS-Anbindung ist noch nicht eingebaut.
 
 Schalter wirken sofort. Ein Feature „aus“ erscheint neutral, nicht als Fehler; nur eingeschaltete Features werden geprüft und repariert.
 
@@ -53,7 +53,7 @@ Der Daemon läuft als root und liest eine dem Benutzer gehörende Zustandsdatei.
 
 ## Bauen und testen
 
-Voraussetzungen: Xcode (SwiftUI-Makros), macOS 14+, `pkgbuild`/`productbuild` aus den Xcode Command Line Tools.
+Voraussetzungen: Xcode (SwiftUI-Makros), macOS 14+ (Liquid Glass ab macOS 26, davor Material-Fallback), `pkgbuild`/`productbuild` aus den Xcode Command Line Tools.
 
 ```sh
 swift build
@@ -81,7 +81,7 @@ rothwire-server version
 
 ## Grenzen
 
-- Kein DynDNS: Endpoint manuell in den Einstellungen setzen; Portfreigabe (UDP 51820) im Router bleibt manuell.
+- Kein DynDNS: Endpoint manuell in den Einstellungen setzen (sonst verwenden Peer-Profile die WireGuard-IP des Servers); Portfreigabe (UDP 51820) im Router bleibt manuell.
 - Kein externes Monitoring/Heartbeat: Überwachung läuft lokal auf dem Mac.
 - Automatik für Remote Login/Bildschirmfreigabe nutzt `launchctl` mit `systemsetup`-Rückfall; falls macOS Full Disk Access verlangt oder ein Schalter nur in den Systemeinstellungen geht, bleibt der Check rot mit Hinweis.
 - FileVault an bedeutet: Nach Neustart ist lokale Anmeldung nötig, der Dienst startet erst danach.

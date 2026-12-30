@@ -9,7 +9,7 @@ struct RothwireServerApp: App {
             ContentView()
                 .environmentObject(model)
         }
-        .defaultSize(width: 860, height: 680)
+        .defaultSize(width: 1040, height: 720)
 
         MenuBarExtra {
             MenuBarContent()

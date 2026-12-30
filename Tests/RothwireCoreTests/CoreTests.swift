@@ -76,12 +76,18 @@ final class CoreTests: XCTestCase {
         let serverPub = WireGuardKey.publicKey(fromPrivateKey: state.wireguard.privateKey)
         XCTAssertTrue(client.contains("PublicKey = \(serverPub ?? "")"))
 
-        // Placeholder endpoint when none is configured.
+        // Default endpoint is the server's WireGuard IP when none is configured.
         var empty = state
         empty.wireguard.endpoint = ""
-        let placeholder = WireGuardConfig.renderClientConf(empty, peer: peer)
-        XCTAssertTrue(placeholder.contains("Endpoint = 192.0.2.1:51820"))
-        XCTAssertTrue(placeholder.contains("Endpoint fehlt"))
+        let defaulted = WireGuardConfig.renderClientConf(empty, peer: peer)
+        XCTAssertTrue(defaulted.contains("Endpoint = 10.77.0.1:51820"))
+        XCTAssertTrue(defaulted.contains("WireGuard-IP 10.77.0.1"))
+        XCTAssertEqual(WireGuardConfig.peerEndpointHost(for: empty.wireguard), "10.77.0.1")
+
+        empty.wireguard.address = "10.88.0.1/24"
+        let customAddress = WireGuardConfig.renderClientConf(empty, peer: peer)
+        XCTAssertTrue(customAddress.contains("Endpoint = 10.88.0.1:51820"))
+        XCTAssertEqual(WireGuardConfig.peerEndpointHost(for: empty.wireguard), "10.88.0.1")
     }
 
     func testDumpParsing() {

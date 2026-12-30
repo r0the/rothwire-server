@@ -68,6 +68,12 @@ final class AppModel: ObservableObject {
         return WireGuardKey.publicKey(fromPrivateKey: key) ?? "–"
     }
 
+    /// Endpoint host peer profiles fall back to when no public endpoint is configured.
+    var defaultPeerEndpointHost: String {
+        guard let settings = state?.wireguard else { return "10.77.0.1" }
+        return WireGuardConfig.defaultPeerEndpointHost(for: settings)
+    }
+
     // MARK: - Polling
 
     func refreshAll() {

@@ -83,7 +83,19 @@ public struct WireGuardRuntime: Codable, Equatable, Sendable {
 /// Renders WireGuard configuration files and parses `wg show dump` output.
 public enum WireGuardConfig {
     public static let defaultAllowedIPs = "10.77.0.0/24"
-    public static let placeholderEndpointHost = "192.0.2.1"
+
+    /// Default endpoint host for peer profiles when no public endpoint is configured:
+    /// the server's WireGuard address (e.g. `10.77.0.1`).
+    public static func defaultPeerEndpointHost(for settings: WireGuardSettings) -> String {
+        Cidr4(settings.address)?.ip ?? "10.77.0.1"
+    }
+
+    /// Effective endpoint host used in peer profiles.
+    public static func peerEndpointHost(for settings: WireGuardSettings) -> String {
+        let explicit = settings.endpoint.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !explicit.isEmpty { return explicit }
+        return defaultPeerEndpointHost(for: settings)
+    }
 
     public static func isValidEndpointHost(_ host: String) -> Bool {
         guard !host.isEmpty, host.count <= 253 else { return false }
@@ -131,7 +143,7 @@ public enum WireGuardConfig {
     public static func renderClientConf(_ state: DesiredState, peer: Peer) -> String {
         let settings = state.wireguard
         let serverPublicKey = WireGuardKey.publicKey(fromPrivateKey: settings.privateKey) ?? "(ungültiger Server-Schlüssel)"
-        let endpointHost = settings.endpoint.isEmpty ? placeholderEndpointHost : settings.endpoint
+        let endpointHost = peerEndpointHost(for: settings)
         let subnet: String
         if let cidr = Cidr4(settings.address) {
             subnet = cidr.subnet
@@ -153,7 +165,7 @@ public enum WireGuardConfig {
             lines.append("PresharedKey = \(psk)")
         }
         if settings.endpoint.isEmpty {
-            lines.append("# Endpoint fehlt noch: In der App unter Einstellungen setzen.")
+            lines.append("# Kein öffentlicher Endpoint gesetzt: Standard ist die WireGuard-IP \(endpointHost).")
         }
         lines.append("Endpoint = \(endpointHost):\(settings.listenPort)")
         lines.append("AllowedIPs = \(subnet)")
