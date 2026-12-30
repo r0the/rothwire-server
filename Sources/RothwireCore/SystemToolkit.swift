@@ -120,7 +120,10 @@ public struct SystemToolkit: Sendable {
             "PubkeyAuthentication yes",
             "PermitRootLogin no",
         ]
-        if !users.isEmpty {
+        if users.isEmpty {
+            // Fail closed if an invalid state reaches the reconciler directly.
+            lines.append("DenyUsers *")
+        } else {
             lines.append("AllowUsers \(users.joined(separator: " "))")
         }
         return lines.joined(separator: "\n") + "\n"
@@ -179,7 +182,9 @@ public struct SystemToolkit: Sendable {
         }
         let allow = (values["allowusers"] ?? "").split(separator: " ").map(String.init)
         if users.isEmpty {
-            wrong.append("keine Benutzer konfiguriert")
+            if values["denyusers"]?.contains("*") != true {
+                wrong.append("DenyUsers *")
+            }
         } else if Set(allow) != Set(users) {
             wrong.append("AllowUsers \(values["allowusers"] ?? "(nicht gesetzt)")")
         }

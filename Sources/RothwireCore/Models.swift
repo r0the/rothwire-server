@@ -254,6 +254,7 @@ public enum PeerError: Error, LocalizedError, Equatable {
 }
 
 public enum StateValidationError: Error, LocalizedError, Equatable {
+    case emptyUsers
     case invalidUserName(String)
     case invalidPrivateKey
     case invalidAddress(String)
@@ -263,6 +264,7 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
 
     public var errorDescription: String? {
         switch self {
+        case .emptyUsers: return "Mindestens einen Benutzer für SSH oder VNC angeben"
         case .invalidUserName(let name): return "Ungültiger Benutzername: \(name)"
         case .invalidPrivateKey: return "Ungültiger WireGuard-Schlüssel"
         case .invalidAddress(let value): return "Ungültige Tunneladresse: \(value)"
@@ -281,6 +283,9 @@ extension DesiredState {
             throw StateValidationError.invalidUserName(user)
         }
         copy.users = DesiredState.sanitizedUsers(users)
+        if (copy.features.ssh || copy.features.vnc) && copy.users.isEmpty {
+            throw StateValidationError.emptyUsers
+        }
         guard WireGuardKey.isValidPrivateKey(wireguard.privateKey) else {
             throw StateValidationError.invalidPrivateKey
         }

@@ -195,6 +195,19 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual(DesiredState.slug(for: "!!!"), "peer")
     }
 
+    func testEmptyUsersAreRejectedForRemoteAccess() {
+        var state = makeTestState(users: [])
+        XCTAssertThrowsError(try state.validated())
+        state.features = FeatureFlags()
+        XCTAssertNoThrow(try state.validated())
+    }
+
+    func testEmptySSHUsersDenyAll() {
+        let dropIn = SystemToolkit.renderSSHDDropIn(users: [])
+        XCTAssertTrue(dropIn.contains("DenyUsers *"))
+        XCTAssertFalse(dropIn.contains("AllowUsers"))
+    }
+
     func testDefaultPathsUseRothwireServerDirectories() {
         let home = URL(fileURLWithPath: "/Users/alice", isDirectory: true)
         let paths = RothwirePaths.default(home: home)
