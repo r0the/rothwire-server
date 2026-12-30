@@ -11,11 +11,13 @@ public struct DaemonAPIState: Codable, Equatable, Sendable {
     public var state: DesiredState?
     public var revision: String?
     public var exists: Bool
+    public var error: String?
 
-    public init(state: DesiredState?, revision: String?, exists: Bool) {
+    public init(state: DesiredState?, revision: String?, exists: Bool, error: String? = nil) {
         self.state = state
         self.revision = revision
         self.exists = exists
+        self.error = error
     }
 }
 

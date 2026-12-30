@@ -52,6 +52,7 @@ final class AppModel: ObservableObject {
     }
 
     var headline: String {
+        if stateError != nil { return "Zustand fehlerhaft – Details unten" }
         if state == nil { return "Noch nicht eingerichtet" }
         if !daemonReachable { return "Hintergrunddienst nicht erreichbar" }
         guard let status else { return "Status wird geladen …" }
@@ -104,7 +105,7 @@ final class AppModel: ObservableObject {
             stateRevision = result.revision
             stateExists = result.exists
             apiReachable = true
-            stateError = nil
+            stateError = result.error
         } catch {
             apiReachable = false
             stateError = error.localizedDescription

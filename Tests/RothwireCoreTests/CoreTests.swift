@@ -275,6 +275,15 @@ final class CoreTests: XCTestCase {
         XCTAssertEqual((dirAttrs[.posixPermissions] as? NSNumber)?.intValue, 0o700)
     }
 
+    func testStateStoreLoadValidatesState() throws {
+        let paths = makeTempPaths()
+        var state = makeTestState(users: ["alice"])
+        state.wireguard.listenPort = 70000
+        try FileManager.default.createDirectory(at: paths.stateDirectory, withIntermediateDirectories: true)
+        try StateStore.encode(state).write(to: paths.stateFileURL)
+        XCTAssertThrowsError(try StateStore(paths: paths).load())
+    }
+
     func testSecureFileWriterWritesPrivateFile() throws {
         let paths = makeTempPaths()
         try FileManager.default.createDirectory(at: paths.stateDirectory, withIntermediateDirectories: true)

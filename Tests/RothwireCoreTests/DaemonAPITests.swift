@@ -31,6 +31,20 @@ final class DaemonAPITests: XCTestCase {
         ))
     }
 
+    func testInvalidStateIsReturnedAsError() throws {
+        let paths = makeTempPaths()
+        let engine = DaemonEngine(paths: paths, runner: FakeCommandRunner())
+        var state = makeTestState(users: ["alice"])
+        state.wireguard.listenPort = 70000
+        try FileManager.default.createDirectory(at: paths.stateDirectory, withIntermediateDirectories: true)
+        try StateStore.encode(state).write(to: paths.stateFileURL)
+
+        let result = engine.apiGetState()
+        XCTAssertTrue(result.exists)
+        XCTAssertNil(result.state)
+        XCTAssertNotNil(result.error)
+    }
+
     func testSocketRoundTrip() throws {
         let paths = makeTempPaths()
         let engine = DaemonEngine(paths: paths, runner: FakeCommandRunner())

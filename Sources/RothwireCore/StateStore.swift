@@ -17,7 +17,8 @@ public struct StateStore: Sendable {
     public func load() throws -> DesiredState? {
         guard FileManager.default.fileExists(atPath: paths.stateFileURL.path) else { return nil }
         let data = try Data(contentsOf: paths.stateFileURL)
-        return try StateStore.decode(data)
+        let decoded = try StateStore.decode(data)
+        return try decoded.validated()
     }
 
     public func save(_ state: DesiredState) throws {

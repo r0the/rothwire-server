@@ -96,6 +96,9 @@ func loadStateOrFail() -> DesiredState {
         let result = try apiClient.getState()
         stateRevision = result.revision
         stateExists = result.exists
+        if let error = result.error {
+            fail(error)
+        }
         guard let state = result.state else {
             fail("Kein gültiger Zustand gefunden (\(paths.stateFileURL.path)). Zuerst „rothwire-server init“ oder die App verwenden.")
         }

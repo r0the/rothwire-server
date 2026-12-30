@@ -126,7 +126,11 @@ struct ContentView: View {
             }
             Group {
                 if model.state == nil {
-                    SetupView()
+                    if model.stateError != nil {
+                        StateErrorView()
+                    } else {
+                        SetupView()
+                    }
                 } else {
                     switch selection {
                     case .ssh:
@@ -344,6 +348,28 @@ struct SetupView: View {
         }
         .padding(24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+struct StateErrorView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        VStack(spacing: 16) {
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 36))
+                .foregroundStyle(.orange)
+            Text("Zustand konnte nicht geladen werden").font(.title2.bold())
+            Text(model.stateError ?? "Unbekannter State-Fehler")
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+            Button("Erneut prüfen") {
+                model.refreshAll()
+            }
+            .glassButton()
+        }
+        .padding(28)
+        .frame(maxWidth: 580)
     }
 }
 

@@ -345,7 +345,7 @@ public final class DaemonEngine {
         loadStateIfChanged(now: Date())
         let exists = FileManager.default.fileExists(atPath: paths.stateFileURL.path)
         let revision = stateData.map { StateStore.revision(for: $0) }
-        return DaemonAPIState(state: state, revision: revision, exists: exists)
+        return DaemonAPIState(state: state, revision: revision, exists: exists, error: stateError)
     }
 
     @discardableResult
