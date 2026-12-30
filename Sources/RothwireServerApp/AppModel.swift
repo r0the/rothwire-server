@@ -8,6 +8,7 @@ final class AppModel: ObservableObject {
     @Published var stateError: String?
     @Published var status: StatusSnapshot?
     @Published var saveError: String?
+    @Published var language: AppLanguage
 
     let paths = RothwirePaths.default()
     private var timer: Timer?
@@ -19,6 +20,12 @@ final class AppModel: ObservableObject {
     private var statusStore: StatusStore { StatusStore(paths: paths) }
 
     init() {
+        if let saved = UserDefaults.standard.string(forKey: "RothwireServerAppLanguage"),
+           let savedLanguage = AppLanguage(rawValue: saved) {
+            language = savedLanguage
+        } else {
+            language = .system
+        }
         state = nil
         refreshStatus()
         loadStateFromDisk()
@@ -27,6 +34,27 @@ final class AppModel: ObservableObject {
         }
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
+    }
+
+    var localizer: AppLocalizer {
+        AppLocalizer(language: language)
+    }
+
+    func text(_ source: String, _ arguments: String...) -> String {
+        localizer.text(source, arguments: arguments)
+    }
+
+    func localized(_ source: String) -> String {
+        localizer.text(source)
+    }
+
+    func localizedCheck(_ check: CheckResult) -> CheckResult {
+        localizer.check(check)
+    }
+
+    func setLanguage(_ language: AppLanguage) {
+        self.language = language
+        UserDefaults.standard.set(language.rawValue, forKey: "RothwireServerAppLanguage")
     }
 
     // MARK: - Derived state
@@ -52,19 +80,23 @@ final class AppModel: ObservableObject {
     }
 
     var headline: String {
-        if stateError != nil { return "Zustand fehlerhaft – Details unten" }
-        if state == nil { return "Noch nicht eingerichtet" }
-        if !daemonReachable { return "Hintergrunddienst nicht erreichbar" }
-        guard let status else { return "Status wird geladen …" }
+        if stateError != nil { return text("Zustand fehlerhaft – Details unten") }
+        if state == nil { return text("Noch nicht eingerichtet") }
+        if !daemonReachable { return text("Hintergrunddienst nicht erreichbar") }
+        guard let status else { return text("Status wird geladen …") }
         let age = max(0, Int(Date().timeIntervalSince(status.generatedAt)))
         let base: String
         switch status.overallState {
-        case .error: base = "\(status.errorCount) Fehler, \(status.warningCount) Warnungen"
-        case .warning: base = "\(status.warningCount) Warnungen"
-        case .info: base = "Alles eingerichtet, mit Hinweisen"
-        case .ok, .disabled: base = "Alles OK"
+        case .error:
+            base = text("%@ Fehler, %@ Warnungen", String(status.errorCount), String(status.warningCount))
+        case .warning:
+            base = text("%@ Warnungen", String(status.warningCount))
+        case .info:
+            base = text("Alles eingerichtet, mit Hinweisen")
+        case .ok, .disabled:
+            base = text("Alles OK")
         }
-        return "\(base) – zuletzt geprüft vor \(age) s"
+        return text("%@ – zuletzt geprüft vor %@ s", base, String(age))
     }
 
     var serverPublicKey: String {
@@ -84,7 +116,7 @@ final class AppModel: ObservableObject {
 
     var endpointDisplay: String {
         guard let resolved = resolvedEndpoint else { return "–" }
-        return "\(resolved.host):\(resolved.port) (\(resolved.source.label))"
+        return "\(resolved.host):\(resolved.port) (\(resolved.source.localizedLabel(for: language)))"
     }
 
     // MARK: - Polling

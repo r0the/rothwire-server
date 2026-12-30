@@ -191,6 +191,7 @@ struct BannerView: View {
 }
 
 struct PageHeaderCard: View {
+    @EnvironmentObject private var model: AppModel
     let symbol: String
     let title: String
     let subtitle: String
@@ -208,8 +209,8 @@ struct PageHeaderCard: View {
                             .fill(tint.opacity(0.16))
                     )
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(title).font(.largeTitle.bold())
-                    Text(subtitle)
+                    Text(model.localized(title)).font(.largeTitle.bold())
+                    Text(model.localized(subtitle))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
@@ -221,13 +222,14 @@ struct PageHeaderCard: View {
 }
 
 struct InfoRow: View {
+    @EnvironmentObject private var model: AppModel
     let label: String
     let value: String
     var monospaced = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 8) {
-            Text(label)
+            Text(model.localized(label))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .frame(width: 130, alignment: .leading)

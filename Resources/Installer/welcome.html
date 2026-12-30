@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <style>
@@ -10,12 +10,12 @@ li { margin-bottom: 4px; }
 </head>
 <body>
 <h2>Rothwire Server @VERSION@</h2>
-<p>Installiert die App <strong>Rothwire Server</strong>, den Hintergrunddienst <code>rothwire-serverd</code> und die gebündelten WireGuard-Werkzeuge (<code>wireguard-go</code>, <code>wg</code>).</p>
+<p>Installs <strong>Rothwire Server</strong>, the background service <code>rothwire-serverd</code>, and the bundled WireGuard tools (<code>wireguard-go</code>, <code>wg</code>).</p>
 <ul>
-  <li>Die App liegt danach unter <em>Programme</em> und zeigt den Status in der Menüleiste.</li>
-  <li>Der Dienst läuft als LaunchDaemon, startet automatisch und übernimmt SSH, Bildschirmfreigabe (VNC) und den WireGuard-Tunnel.</li>
-  <li>Beim ersten Installieren wird der Zustand mit allen drei Features angelegt; einzelne Features lassen sich in der App wieder abschalten.</li>
+  <li>The app is installed in <em>Applications</em> and shows its status in the menu bar.</li>
+  <li>The service runs as a LaunchDaemon, starts automatically, and manages SSH, Screen Sharing (VNC), and the WireGuard tunnel.</li>
+  <li>On first installation, the state is created with all features; individual features can be turned off again in the app.</li>
 </ul>
-<p>Für die Installation wird ein Administratorkonto benötigt. Der lokale API-Benutzer wird während der Installation bestimmt; für unattended Installation kann `ROTHWIRE_OWNER` gesetzt werden.</p>
+<p>An administrator account is required for installation. The local API user is determined during installation; set <code>ROTHWIRE_OWNER</code> for unattended installation.</p>
 </body>
 </html>

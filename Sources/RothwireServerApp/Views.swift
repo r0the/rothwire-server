@@ -22,13 +22,14 @@ func checkSymbol(_ state: CheckState) -> String {
     }
 }
 
-func stateText(_ state: CheckState) -> String {
+func stateText(_ state: CheckState, language: AppLanguage) -> String {
+    let localizer = AppLocalizer(language: language)
     switch state {
-    case .ok: return "OK"
-    case .info: return "Hinweis"
-    case .warning: return "Warnung"
-    case .error: return "Fehler"
-    case .disabled: return "aus"
+    case .ok: return localizer.text("OK")
+    case .info: return localizer.text("Hinweis")
+    case .warning: return localizer.text("Warnung")
+    case .error: return localizer.text("Fehler")
+    case .disabled: return localizer.text("aus")
     }
 }
 
@@ -96,6 +97,25 @@ enum AppPage: String, CaseIterable, Identifiable {
     }
 }
 
+struct LanguagePickerView: View {
+    @EnvironmentObject private var model: AppModel
+
+    var body: some View {
+        Picker(
+            model.text("Sprache"),
+            selection: Binding(
+                get: { model.language },
+                set: { model.setLanguage($0) }
+            )
+        ) {
+            ForEach(AppLanguage.allCases, id: \.self) { language in
+                Text(language.displayName).tag(language)
+            }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
 struct ContentView: View {
     @EnvironmentObject private var model: AppModel
     @State private var selection: AppPage = .ssh
@@ -160,14 +180,14 @@ struct ContentView: View {
     private var banners: some View {
         VStack(spacing: 8) {
             if let error = model.stateError {
-                BannerView(text: error, color: .red)
+                BannerView(text: model.localized(error), color: .red)
             }
             if let error = model.saveError {
-                BannerView(text: "Speichern fehlgeschlagen: \(error)", color: .red)
+                BannerView(text: model.text("Speichern fehlgeschlagen: %@", model.localized(error)), color: .red)
             }
             if model.state != nil && !model.daemonReachable {
                 BannerView(
-                    text: "Hintergrunddienst nicht erreichbar. Bitte das Paket installieren bzw. rothwire-serverd starten. Erwartete Statusdatei: \(model.paths.statusFileURL.path)",
+                    text: model.text("Hintergrunddienst nicht erreichbar. Bitte das Paket installieren bzw. rothwire-serverd starten. Erwartete Statusdatei: %@", model.paths.statusFileURL.path),
                     color: .orange
                 )
             }
@@ -221,7 +241,7 @@ struct SidebarView: View {
                         .fill(Color.accentColor.opacity(0.16))
                 )
             VStack(alignment: .leading, spacing: 2) {
-                Text("Rothwire Server").font(.headline)
+                Text(model.text("Rothwire Server")).font(.headline)
                 Text(model.headline)
                     .font(.caption)
                     .foregroundStyle(.secondary)
@@ -234,7 +254,7 @@ struct SidebarView: View {
     private var footer: some View {
         VStack(spacing: 8) {
             if model.state != nil && !model.daemonReachable {
-                Label("Dienst nicht erreichbar", systemImage: "bolt.horizontal.circle")
+                Label(model.text("Dienst nicht erreichbar"), systemImage: "bolt.horizontal.circle")
                     .font(.caption)
                     .foregroundStyle(.orange)
                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -242,7 +262,7 @@ struct SidebarView: View {
             Button {
                 model.triggerReconcile()
             } label: {
-                Label("Jetzt prüfen & reparieren", systemImage: "arrow.clockwise")
+                Label(model.text("Jetzt prüfen & reparieren"), systemImage: "arrow.clockwise")
                     .actionButtonLabel()
                     .frame(maxWidth: .infinity)
             }
@@ -279,6 +299,7 @@ struct SidebarView: View {
 }
 
 struct SidebarItem: View {
+    @EnvironmentObject private var model: AppModel
     let page: AppPage
     let selected: Bool
     let enabled: Bool?
@@ -294,7 +315,7 @@ struct SidebarItem: View {
                         .font(.system(size: 15, weight: .semibold))
                         .frame(width: 22)
                         .foregroundStyle(selected ? Color.white : Color.primary.opacity(0.8))
-                    Text(page.title)
+                    Text(model.localized(page.title))
                         .font(.callout.weight(selected ? .semibold : .regular))
                         .foregroundStyle(selected ? Color.white : Color.primary)
                     Spacer(minLength: 4)
@@ -312,7 +333,7 @@ struct SidebarItem: View {
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if let enabled, let enabledChange {
-                Toggle(page.title, isOn: Binding(
+                Toggle(model.localized(page.title), isOn: Binding(
                     get: { enabled },
                     set: enabledChange
                 ))
@@ -320,7 +341,7 @@ struct SidebarItem: View {
                 .labelsHidden()
                 .padding(.trailing, 12)
             } else if let enabled {
-                Text(enabled ? "an" : "aus")
+                Text(enabled ? model.text("an") : model.text("aus"))
                     .font(.caption2.weight(.medium))
                     .foregroundStyle(selected ? Color.white.opacity(0.85) : .secondary)
                     .padding(.horizontal, 12)
@@ -354,13 +375,13 @@ struct SetupView: View {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.system(size: 40, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    Text("Remote-Zugang einrichten").font(.title2.bold())
-                    Text("Schaltet SSH, Bildschirmfreigabe (VNC), den WireGuard-Tunnel und die OpenCode-Überwachung ein. Die App legt die Schlüssel an, schreibt die Konfiguration und der Hintergrunddienst prüft und repariert laufend. Einzelne Features lassen sich danach jederzeit wieder abschalten.")
+                    Text(model.text("Remote-Zugang einrichten")).font(.title2.bold())
+                    Text(model.text("Schaltet SSH, Bildschirmfreigabe (VNC), den WireGuard-Tunnel und die OpenCode-Überwachung ein. Die App legt die Schlüssel an, schreibt die Konfiguration und der Hintergrunddienst prüft und repariert laufend. Einzelne Features lassen sich danach jederzeit wieder abschalten."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .multilineTextAlignment(.center)
                         .frame(maxWidth: 480)
-                    Button("Einrichten") {
+                    Button(model.text("Einrichten")) {
                         model.setupAll()
                     }
                     .glassButton(prominent: true)
@@ -384,11 +405,11 @@ struct StateErrorView: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.system(size: 36))
                 .foregroundStyle(.orange)
-            Text("Zustand konnte nicht geladen werden").font(.title2.bold())
-            Text(model.stateError ?? "Unbekannter State-Fehler")
+            Text(model.text("Zustand konnte nicht geladen werden")).font(.title2.bold())
+            Text(model.localized(model.stateError ?? "Unbekannter State-Fehler"))
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
-            Button("Erneut prüfen") {
+            Button(model.text("Erneut prüfen")) {
                 model.refreshAll()
             }
             .glassButton()
@@ -414,9 +435,9 @@ struct FeaturePageView: View {
                 headerCard
                 if !enabled {
                     GlassPanel {
-                        Label(checksWhileDisabled
+                        Label(model.text(checksWhileDisabled
                               ? "Dieses Feature ist aus. Dienst und Port werden weiterhin geprüft und bei Bedarf deaktiviert."
-                              : "Dieses Feature ist aus. Es wird nicht geprüft oder repariert.", systemImage: "power")
+                              : "Dieses Feature ist aus. Es wird nicht geprüft oder repariert."), systemImage: "power")
                             .font(.callout)
                             .foregroundStyle(.secondary)
                     }
@@ -445,18 +466,18 @@ struct FeaturePageView: View {
                             .fill(checkColor(model.featureState(feature)).opacity(0.16))
                     )
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(page.title).font(.largeTitle.bold())
-                    Text(page.subtitle)
+                    Text(model.localized(page.title)).font(.largeTitle.bold())
+                    Text(model.localized(page.subtitle))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 12)
                 VStack(alignment: .trailing, spacing: 6) {
-                    Toggle("Aktiv", isOn: model.binding(for: feature))
+                    Toggle(model.text("Aktiv"), isOn: model.binding(for: feature))
                         .toggleStyle(.switch)
                         .labelsHidden()
-                    Text(enabled || checksWhileDisabled ? summaryText : "aus")
+                    Text(enabled || checksWhileDisabled ? summaryText : model.text("aus"))
                         .font(.caption.weight(.medium))
                         .foregroundStyle(enabled || checksWhileDisabled ? summaryColor : .secondary)
                 }
@@ -474,10 +495,10 @@ struct FeaturePageView: View {
     private var opencodeInfoCard: some View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 10) {
-                Text("OpenCode-Dienst").font(.headline)
-                InfoRow(label: "Standard-URL", value: model.opencodeServiceURL, monospaced: true)
-                InfoRow(label: "LaunchAgent", value: model.opencodeLaunchAgentPath, monospaced: true)
-                Text("Rothwire überwacht den OpenCode-Hintergrunddienst (launchd-Label \(OpenCode.serviceLabel)) und ändert ihn nicht. Der Port ist der dokumentierte Standardport 49374 (macOS); die Konfigurationsdatei von OpenCode wird nicht gelesen.")
+                Text(model.text("OpenCode-Dienst")).font(.headline)
+                InfoRow(label: model.text("Standard-URL"), value: model.opencodeServiceURL, monospaced: true)
+                InfoRow(label: model.text("LaunchAgent"), value: model.opencodeLaunchAgentPath, monospaced: true)
+                Text(model.text("Rothwire überwacht den OpenCode-Hintergrunddienst (launchd-Label %@) und ändert ihn nicht. Der Port ist der dokumentierte Standardport 49374 (macOS); die Konfigurationsdatei von OpenCode wird nicht gelesen.", OpenCode.serviceLabel))
                     .font(.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -490,7 +511,7 @@ struct FeaturePageView: View {
         if model.daemonReachable, model.status != nil {
             if enabled && pageChecks.isEmpty {
                 GlassPanel {
-                    Text("Noch keine Checks – sobald der Hintergrunddienst den Zustand gelesen hat, erscheinen sie hier.")
+                    Text(model.text("Noch keine Checks – sobald der Hintergrunddienst den Zustand gelesen hat, erscheinen sie hier."))
                         .foregroundStyle(.secondary)
                 }
             } else if !pageChecks.isEmpty {
@@ -498,7 +519,7 @@ struct FeaturePageView: View {
             }
         } else {
             GlassPanel {
-                Label("Noch keine Checks – sobald der Hintergrunddienst läuft, erscheinen sie hier.", systemImage: "clock")
+                Label(model.text("Noch keine Checks – sobald der Hintergrunddienst läuft, erscheinen sie hier."), systemImage: "clock")
                     .foregroundStyle(.secondary)
             }
         }
@@ -507,27 +528,27 @@ struct FeaturePageView: View {
     private func wireguardInfoCard(state: DesiredState) -> some View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Tunnel").font(.headline)
-                InfoRow(label: "Tunnel-Netz", value: state.wireguard.address)
-                InfoRow(label: "UDP-Port", value: String(state.wireguard.listenPort))
-                InfoRow(label: "Endpoint für Clients", value: model.endpointDisplay)
-                InfoRow(label: "Öffentliche IP", value: model.status?.endpoint?.publicIP ?? "–")
-                InfoRow(label: "Server-Public-Key", value: model.serverPublicKey, monospaced: true)
+                Text(model.text("Tunnel")).font(.headline)
+                InfoRow(label: model.text("Tunnel-Netz"), value: state.wireguard.address)
+                InfoRow(label: model.text("UDP-Port"), value: String(state.wireguard.listenPort))
+                InfoRow(label: model.text("Endpoint für Clients"), value: model.endpointDisplay)
+                InfoRow(label: model.text("Öffentliche IP"), value: model.status?.endpoint?.publicIP ?? "–")
+                InfoRow(label: model.text("Server-Public-Key"), value: model.serverPublicKey, monospaced: true)
             }
         }
     }
 
     private var summaryText: String {
-        guard model.daemonReachable else { return "Status unbekannt" }
+        guard model.daemonReachable else { return model.text("Status unbekannt") }
         let checks = model.featureChecks(feature)
-        if checks.isEmpty { return "OK" }
+        if checks.isEmpty { return model.text("OK") }
         let errors = checks.filter { $0.state == .error }.count
         let warnings = checks.filter { $0.state == .warning }.count
         let info = checks.filter { $0.state == .info }.count
-        if errors > 0 { return "\(errors) Fehler" }
-        if warnings > 0 { return "\(warnings) Warnungen" }
-        if info > 0 { return "\(info) Hinweise" }
-        return "OK"
+        if errors > 0 { return model.text("%@ Fehler", String(errors)) }
+        if warnings > 0 { return model.text("%@ Warnungen", String(warnings)) }
+        if info > 0 { return model.text("%@ Hinweise", String(info)) }
+        return model.text("OK")
     }
 
     private var summaryColor: Color {
@@ -539,19 +560,20 @@ struct FeaturePageView: View {
 // MARK: - Checks
 
 struct ChecksPanel: View {
+    @EnvironmentObject private var model: AppModel
     let title: String
     let checks: [CheckResult]
 
     private var summary: String {
-        if checks.allSatisfy({ $0.state == .disabled }) { return "aus" }
+        if checks.allSatisfy({ $0.state == .disabled }) { return model.text("aus") }
         let errors = checks.filter { $0.state == .error }.count
         let warnings = checks.filter { $0.state == .warning }.count
         let info = checks.filter { $0.state == .info }.count
         var parts: [String] = []
-        if errors > 0 { parts.append("\(errors) Fehler") }
-        if warnings > 0 { parts.append("\(warnings) Warnungen") }
-        if info > 0 { parts.append("\(info) Hinweise") }
-        if parts.isEmpty { parts.append("OK") }
+        if errors > 0 { parts.append(model.text("%@ Fehler", String(errors))) }
+        if warnings > 0 { parts.append(model.text("%@ Warnungen", String(warnings))) }
+        if info > 0 { parts.append(model.text("%@ Hinweise", String(info))) }
+        if parts.isEmpty { parts.append(model.text("OK")) }
         return parts.joined(separator: " · ")
     }
 
@@ -559,7 +581,7 @@ struct ChecksPanel: View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 10) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(title).font(.headline)
+                    Text(model.localized(title)).font(.headline)
                     Spacer()
                     Text(summary).font(.caption).foregroundStyle(.secondary)
                 }
@@ -577,9 +599,11 @@ struct ChecksPanel: View {
 }
 
 struct CheckRow: View {
+    @EnvironmentObject private var model: AppModel
     let check: CheckResult
 
     var body: some View {
+        let localized = model.localizedCheck(check)
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: checkSymbol(check.state))
                 .foregroundStyle(checkColor(check.state))
@@ -588,20 +612,20 @@ struct CheckRow: View {
                 .padding(.top, 1)
             VStack(alignment: .leading, spacing: 2) {
                 HStack(alignment: .firstTextBaseline) {
-                    Text(check.title).fontWeight(.medium)
+                    Text(localized.title).fontWeight(.medium)
                     Spacer(minLength: 12)
-                    Text(check.actual)
+                    Text(localized.actual)
                         .font(.callout)
                         .foregroundStyle(check.state == .ok ? Color.secondary : checkColor(check.state))
                         .multilineTextAlignment(.trailing)
                 }
-                if let hint = check.hint, check.state != .ok, !hint.isEmpty {
+                if let hint = localized.hint, check.state != .ok, !hint.isEmpty {
                     Text(hint)
                         .font(.caption)
                         .foregroundStyle(check.state == .error ? Color.red : Color.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("Soll: \(check.desired)")
+                Text(model.text("Soll: %@", localized.desired))
                     .font(.caption2)
                     .foregroundStyle(.tertiary)
             }
@@ -653,23 +677,23 @@ struct ClientsView: View {
             let address = "\(resolved.host):\(resolved.port)"
             switch resolved.source {
             case .dyndns:
-                Label("Client-Profile verwenden den DynDNS-Hostnamen \(address).", systemImage: "globe")
+                Label(model.text("Client-Profile verwenden den DynDNS-Hostnamen %@.", address), systemImage: "globe")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             case .publicIP:
-                Label("Client-Profile verwenden die öffentliche IP \(address).", systemImage: "globe")
+                Label(model.text("Client-Profile verwenden die öffentliche IP %@.", address), systemImage: "globe")
                     .font(.callout)
                     .foregroundStyle(.secondary)
                     .padding(.horizontal, 4)
             case .localIP:
-                Label("Öffentliche IP nicht erreichbar – Client-Profile verwenden die lokale IP \(address). Im Router UDP \(String(resolved.port)) auf diese Adresse weiterleiten und erneut prüfen.", systemImage: "exclamationmark.triangle")
+                Label(model.text("Öffentliche IP nicht erreichbar – Client-Profile verwenden die lokale IP %@. Im Router UDP %@ auf diese Adresse weiterleiten und erneut prüfen.", address, String(resolved.port)), systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
                     .padding(.horizontal, 4)
             case .wireguardIP:
-                Label("Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP \(address).", systemImage: "exclamationmark.triangle")
+                Label(model.text("Weder öffentliche noch lokale IP ermittelbar – Client-Profile verwenden die WireGuard-IP %@.", address), systemImage: "exclamationmark.triangle")
                     .font(.callout)
                     .foregroundStyle(.orange)
                     .fixedSize(horizontal: false, vertical: true)
@@ -684,14 +708,14 @@ struct ClientsView: View {
         GlassPanel(padding: 16) {
             VStack(alignment: .leading, spacing: 10) {
                 HStack {
-                    Text("Clients").font(.headline)
+                    Text(model.text("Clients")).font(.headline)
                     Spacer()
                     Text("\(state.peers.count)")
                         .font(.caption.monospacedDigit())
                         .foregroundStyle(.secondary)
                 }
                 if state.peers.isEmpty {
-                    Text("Noch keine Clients angelegt.")
+                    Text(model.text("Noch keine Clients angelegt."))
                         .font(.callout)
                         .foregroundStyle(.secondary)
                         .padding(.vertical, 8)
@@ -714,17 +738,17 @@ struct ClientsView: View {
     private var addClientPanel: some View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 8) {
-                Text("Neuer Client").font(.headline)
+                Text(model.text("Neuer Client")).font(.headline)
                 HStack(spacing: 8) {
-                    TextField("Name (z. B. iPhone)", text: $newName)
+                    TextField(model.text("Name (z. B. iPhone)"), text: $newName)
                         .textFieldStyle(.roundedBorder)
                         .onSubmit { addPeer() }
-                    Button("Hinzufügen") { addPeer() }
+                    Button(model.text("Hinzufügen")) { addPeer() }
                         .glassButton()
                         .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty)
                 }
                 if let addError {
-                    Text(addError).font(.caption).foregroundStyle(.red)
+                    Text(model.localized(addError)).font(.caption).foregroundStyle(.red)
                 }
             }
         }
@@ -741,6 +765,7 @@ struct ClientsView: View {
 }
 
 struct ClientRow: View {
+    @EnvironmentObject private var model: AppModel
     let peer: Peer
     let check: CheckResult?
     let action: () -> Void
@@ -766,7 +791,7 @@ struct ClientRow: View {
                         Image(systemName: checkSymbol(check.state))
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(checkColor(check.state))
-                        Text(check.actual)
+                        Text(model.localized(check.actual))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.trailing)
@@ -782,7 +807,7 @@ struct ClientRow: View {
             .contentShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
         }
         .buttonStyle(.plain)
-        .help("Details anzeigen")
+        .help(model.text("Details anzeigen"))
     }
 }
 
@@ -813,30 +838,30 @@ struct ClientDetailSheet: View {
                 VStack(alignment: .leading, spacing: 12) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(peer.name).font(.title2.bold())
-                        Text("Mit der offiziellen WireGuard-App per QR-Code importieren oder die .conf-Datei sichern.")
+                        Text(model.text("Mit der offiziellen WireGuard-App per QR-Code importieren oder die .conf-Datei sichern."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     GlassPanel {
                         VStack(alignment: .leading, spacing: 8) {
-                            InfoRow(label: "Tunnel-Adresse", value: "\(peer.address)/32", monospaced: true)
-                            InfoRow(label: "Public Key", value: peer.publicKey, monospaced: true)
-                            InfoRow(label: "Erstellt", value: clientDateFormatter.string(from: peer.createdAt))
-                            InfoRow(label: "Endpoint", value: model.endpointDisplay)
+                            InfoRow(label: model.text("Tunnel-Adresse"), value: "\(peer.address)/32", monospaced: true)
+                            InfoRow(label: model.text("Public Key"), value: peer.publicKey, monospaced: true)
+                            InfoRow(label: model.text("Erstellt"), value: clientDateFormatter.string(from: peer.createdAt))
+                            InfoRow(label: model.text("Endpoint"), value: model.endpointDisplay)
                         }
                     }
                     GlassPanel {
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("Status").font(.headline)
+                            Text(model.text("Status")).font(.headline)
                             if let check = model.peerCheck(for: peer) {
                                 HStack(alignment: .top, spacing: 8) {
                                     Image(systemName: checkSymbol(check.state))
                                         .foregroundStyle(checkColor(check.state))
                                     VStack(alignment: .leading, spacing: 2) {
-                                        Text(check.actual).font(.callout)
+                                        Text(model.localized(check.actual)).font(.callout)
                                         if let hint = check.hint, check.state != .ok {
-                                            Text(hint)
+                                            Text(model.localized(hint))
                                                 .font(.caption)
                                                 .foregroundStyle(.secondary)
                                                 .fixedSize(horizontal: false, vertical: true)
@@ -844,7 +869,7 @@ struct ClientDetailSheet: View {
                                     }
                                 }
                             } else {
-                                Text("Kein Status verfügbar (Hintergrunddienst nicht erreichbar).")
+                                Text(model.text("Kein Status verfügbar (Hintergrunddienst nicht erreichbar)."))
                                     .font(.callout)
                                     .foregroundStyle(.secondary)
                             }
@@ -854,20 +879,20 @@ struct ClientDetailSheet: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             if let savedMessage {
-                Text(savedMessage).font(.caption).foregroundStyle(.secondary)
+                Text(model.localized(savedMessage)).font(.caption).foregroundStyle(.secondary)
             }
             HStack(spacing: 8) {
                 Button {
                     saveConfiguration()
                 } label: {
-                    Label("Konfiguration sichern…", systemImage: "square.and.arrow.down")
+                    Label(model.text("Konfiguration sichern…"), systemImage: "square.and.arrow.down")
                         .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
                 .buttonStyle(UniformGlassButtonStyle(prominent: true))
                 Button(role: .destructive) {
                     confirmDelete = true
                 } label: {
-                    Label("Entfernen", systemImage: "trash")
+                    Label(model.text("Entfernen"), systemImage: "trash")
                         .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
                 .buttonStyle(UniformGlassButtonStyle(tint: .red))
@@ -875,34 +900,34 @@ struct ClientDetailSheet: View {
                 Button {
                     dismiss()
                 } label: {
-                    Label("Schliessen", systemImage: "xmark")
+                    Label(model.text("Schliessen"), systemImage: "xmark")
                         .actionButtonLabel(width: ActionButtonMetrics.dialogWidth)
                 }
                 .buttonStyle(UniformGlassButtonStyle())
             }
-            Text("QR-Code und Konfiguration enthalten den privaten Schlüssel des Clients – nicht weitergeben. Der Klartext der Konfiguration wird nicht angezeigt; „Konfiguration sichern…“ schreibt die .conf-Datei.")
+            Text(model.text("QR-Code und Konfiguration enthalten den privaten Schlüssel des Clients – nicht weitergeben. Der Klartext der Konfiguration wird nicht angezeigt; „Konfiguration sichern…“ schreibt die .conf-Datei."))
                 .font(.caption)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .padding(22)
         .frame(width: 700)
-        .confirmationDialog("Client „\(peer.name)“ entfernen?", isPresented: $confirmDelete) {
-            Button("Entfernen", role: .destructive) {
+        .confirmationDialog(model.text("Client „%@“ entfernen?", peer.name), isPresented: $confirmDelete) {
+            Button(model.text("Entfernen"), role: .destructive) {
                 if model.removePeer(peer) {
                     dismiss()
                 }
             }
-            Button("Abbrechen", role: .cancel) {}
+            Button(model.text("Abbrechen"), role: .cancel) {}
         } message: {
-            Text("Der Zugang für dieses Gerät wird ungültig.")
+            Text(model.text("Der Zugang für dieses Gerät wird ungültig."))
         }
     }
 
     private func saveConfiguration() {
         let conf = model.clientConf(for: peer)
         let panel = NSSavePanel()
-        panel.title = "WireGuard-Konfiguration sichern"
+        panel.title = model.text("WireGuard-Konfiguration sichern")
         panel.nameFieldStringValue = "\(peer.slug).conf"
         if panel.runModal() == .OK, let url = panel.url {
             do {
@@ -940,18 +965,18 @@ struct DynDNSView: View {
                 PageHeaderCard(symbol: AppPage.dyndns.symbol, title: AppPage.dyndns.title, subtitle: AppPage.dyndns.subtitle, tint: .accentColor)
                 GlassPanel {
                     VStack(alignment: .leading, spacing: 12) {
-                        Toggle("DynDNS aktiv", isOn: $enabled)
+                        Toggle(model.text("DynDNS aktiv"), isOn: $enabled)
                             .toggleStyle(.switch)
                         field("Hostname") {
-                            TextField("z. B. mac.example.com", text: $hostname)
+                            TextField(model.text("z. B. mac.example.com"), text: $hostname)
                                 .textFieldStyle(.roundedBorder)
                         }
                         field("Update-URL") {
-                            TextField("https://dynupdate.example.com/nic/update", text: $updateURL)
+                            TextField(model.text("https://dynupdate.example.com/nic/update"), text: $updateURL)
                                 .textFieldStyle(.roundedBorder)
                         }
                         field("Benutzername") {
-                            TextField("", text: $username)
+                            TextField(model.text(""), text: $username)
                                 .textFieldStyle(.roundedBorder)
                         }
                         field("Passwort") {
@@ -959,15 +984,15 @@ struct DynDNSView: View {
                                 .textFieldStyle(.roundedBorder)
                         }
                         HStack(spacing: 10) {
-                            Button("Übernehmen") { apply() }
+                            Button(model.text("Übernehmen")) { apply() }
                                 .glassButton(prominent: true)
                             if let message {
-                                Text(message)
+                                Text(model.localized(message))
                                     .font(.callout)
                                     .foregroundStyle(messageIsError ? .red : .secondary)
                             }
                         }
-                        Text("Ohne Platzhalter wird die Update-URL nach DynDNS2-Protokoll mit den Parametern hostname und myip aufgerufen, Anmeldung per Basic-Auth. Alternativ {hostname} und {ip} in der URL verwenden. Ist DynDNS aktiv, verwenden Client-Profile den Hostnamen als Endpoint. Aktuell: \(model.endpointDisplay).")
+                        Text(model.text("Ohne Platzhalter wird die Update-URL nach DynDNS2-Protokoll mit den Parametern hostname und myip aufgerufen, Anmeldung per Basic-Auth. Alternativ {hostname} und {ip} in der URL verwenden. Ist DynDNS aktiv, verwenden Client-Profile den Hostnamen als Endpoint. Aktuell: %@.", model.endpointDisplay))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -988,19 +1013,19 @@ struct DynDNSView: View {
                 ChecksPanel(title: "Checks", checks: model.dyndnsChecks)
             } else if !enabled {
                 GlassPanel {
-                    Label("DynDNS ist aus. Nach dem Aktivieren erscheinen hier die Checks.", systemImage: "power")
+                    Label(model.text("DynDNS ist aus. Nach dem Aktivieren erscheinen hier die Checks."), systemImage: "power")
                         .font(.callout)
                         .foregroundStyle(.secondary)
                 }
             } else {
                 GlassPanel {
-                    Text("Noch keine Checks – sobald der Hintergrunddienst den Zustand gelesen hat, erscheinen sie hier.")
+                    Text(model.text("Noch keine Checks – sobald der Hintergrunddienst den Zustand gelesen hat, erscheinen sie hier."))
                         .foregroundStyle(.secondary)
                 }
             }
         } else {
             GlassPanel {
-                Label("Noch keine Checks – sobald der Hintergrunddienst läuft, erscheinen sie hier.", systemImage: "clock")
+                Label(model.text("Noch keine Checks – sobald der Hintergrunddienst läuft, erscheinen sie hier."), systemImage: "clock")
                     .foregroundStyle(.secondary)
             }
         }
@@ -1034,7 +1059,7 @@ struct DynDNSView: View {
     @ViewBuilder
     private func field<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(model.localized(title)).font(.caption).foregroundStyle(.secondary)
             content()
         }
     }
@@ -1052,13 +1077,13 @@ struct SystemView: View {
                 SystemChecksSection()
                 GlassPanel {
                     VStack(alignment: .leading, spacing: 8) {
-                        Text("Dateien").font(.headline)
-                        InfoRow(label: "Zustand", value: model.paths.stateFileURL.path)
-                        InfoRow(label: "Status", value: model.paths.statusFileURL.path)
+                        Text(model.text("Dateien")).font(.headline)
+                        InfoRow(label: model.text("Zustand"), value: model.paths.stateFileURL.path)
+                        InfoRow(label: model.text("Status"), value: model.paths.statusFileURL.path)
                         if let daemon = model.status?.daemon {
-                            InfoRow(label: "Hintergrunddienst", value: "Version \(daemon.version), PID \(daemon.pid)")
+                            InfoRow(label: model.text("Hintergrunddienst"), value: "Version \(daemon.version), PID \(daemon.pid)")
                         }
-                        InfoRow(label: "App", value: "Version \(rothwireVersion)")
+                        InfoRow(label: model.text("App"), value: "Version \(rothwireVersion)")
                     }
                 }
             }
@@ -1084,7 +1109,7 @@ struct SystemChecksSection: View {
     var body: some View {
         if !groups.isEmpty {
             VStack(alignment: .leading, spacing: 10) {
-                Text("Systemchecks").font(.headline).padding(.horizontal, 4)
+                Text(model.text("Systemchecks")).font(.headline).padding(.horizontal, 4)
                 ForEach(groups) { group in
                     ChecksPanel(title: group.id, checks: group.checks)
                 }
@@ -1112,48 +1137,50 @@ struct SettingsView: View {
     var body: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
+                LanguagePickerView()
+                    .padding(.horizontal, 4)
                 PageHeaderCard(symbol: AppPage.settings.symbol, title: AppPage.settings.title, subtitle: AppPage.settings.subtitle, tint: .accentColor)
                 if model.state == nil {
                     GlassPanel {
-                        Text("Zuerst „Einrichten“ wählen.")
+                        Text(model.text("Zuerst „Einrichten“ wählen."))
                             .foregroundStyle(.secondary)
                     }
                 } else {
                     group("Benutzer") {
-                        Text("Benutzer mit Zugriff auf SSH und Bildschirmfreigabe (kommagetrennt).")
+                        Text(model.text("Benutzer mit Zugriff auf SSH und Bildschirmfreigabe (kommagetrennt)."))
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                        TextField("z. B. alice, bob", text: $usersText)
+                        TextField(model.text("z. B. alice, bob"), text: $usersText)
                             .textFieldStyle(.roundedBorder)
                     }
                     group("WireGuard") {
                         labeled("Endpoint (manuell, optional)") {
-                            TextField("Automatisch: öffentliche IP, sonst lokale IP", text: $endpoint)
+                            TextField(model.text("Automatisch: öffentliche IP, sonst lokale IP"), text: $endpoint)
                                 .textFieldStyle(.roundedBorder)
                         }
                         labeled("UDP-Port") {
-                            TextField("51820", text: $portText)
+                            TextField(model.text("51820"), text: $portText)
                                 .textFieldStyle(.roundedBorder)
                                 .frame(width: 120)
                         }
                         labeled("DNS für Clients (optional)") {
-                            TextField("", text: $dns)
+                            TextField(model.text(""), text: $dns)
                                 .textFieldStyle(.roundedBorder)
                         }
-                        Text("Tunnel-Netz: \(model.state?.wireguard.address ?? "–") · Server-Public-Key: \(model.serverPublicKey)")
+                        Text(model.text("Tunnel-Netz: %@ · Server-Public-Key: %@", model.state?.wireguard.address ?? "–", model.serverPublicKey))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .textSelection(.enabled)
-                        Text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Ist DynDNS aktiv (eigene Seite), hat der DynDNS-Hostname Vorrang. Aktuell: \(model.endpointDisplay). Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.")
+                        Text(model.text("Leer lassen für automatische Ermittlung: Die öffentliche IP wird regelmässig ermittelt und von aussen geprüft (dafür muss der UDP-Port im Router manuell freigegeben sein). Ist sie erreichbar, verwenden Client-Profile die öffentliche IP, sonst die lokale IP. Ist DynDNS aktiv (eigene Seite), hat der DynDNS-Hostname Vorrang. Aktuell: %@. Änderungen an Port oder Endpoint gelten sofort; Client-Profile danach neu exportieren.", model.endpointDisplay))
                             .font(.caption)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     HStack(spacing: 10) {
-                        Button("Übernehmen") { apply() }
+                        Button(model.text("Übernehmen")) { apply() }
                             .glassButton(prominent: true)
                         if let message {
-                            Text(message)
+                            Text(model.localized(message))
                                 .font(.callout)
                                 .foregroundStyle(messageIsError ? .red : .secondary)
                         }
@@ -1172,14 +1199,14 @@ struct SettingsView: View {
         if let status = model.status, model.daemonReachable, !status.recentEvents.isEmpty {
             GlassPanel {
                 VStack(alignment: .leading, spacing: 10) {
-                    Text("Letzte Ereignisse").font(.headline)
+                    Text(model.text("Letzte Ereignisse")).font(.headline)
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(status.recentEvents.prefix(10)) { event in
                             HStack(alignment: .top, spacing: 8) {
                                 Text(eventTimeFormatter.string(from: event.at))
                                     .font(.caption.monospacedDigit())
                                     .foregroundStyle(.secondary)
-                                Text(event.message)
+                                Text(model.localized(event.message))
                                     .font(.caption)
                                     .foregroundStyle(event.isError ? .red : .primary)
                                     .fixedSize(horizontal: false, vertical: true)
@@ -1213,7 +1240,7 @@ struct SettingsView: View {
     private func group<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         GlassPanel {
             VStack(alignment: .leading, spacing: 10) {
-                Text(title).font(.headline)
+                Text(model.localized(title)).font(.headline)
                 content()
             }
         }
@@ -1222,7 +1249,7 @@ struct SettingsView: View {
     @ViewBuilder
     private func labeled<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 3) {
-            Text(title).font(.caption).foregroundStyle(.secondary)
+            Text(model.localized(title)).font(.caption).foregroundStyle(.secondary)
             content()
         }
     }

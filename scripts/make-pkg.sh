@@ -78,8 +78,16 @@ pkgbuild \
     "$stage/rothwire-server-component.pkg"
 
 sed "s/@VERSION@/$VERSION/g" Resources/Installer/Distribution.xml.in > "$stage/Distribution.xml"
+
+# Keep an unlocalized English fallback and provide Installer's standard
+# English and German resource directories.
+mkdir -p "$stage/resources/en.lproj" "$stage/resources/de.lproj"
 sed "s/@VERSION@/$VERSION/g" Resources/Installer/welcome.html > "$stage/resources/welcome.html"
 sed "s/@VERSION@/$VERSION/g" Resources/Installer/conclusion.html > "$stage/resources/conclusion.html"
+sed "s/@VERSION@/$VERSION/g" Resources/Installer/welcome.html > "$stage/resources/en.lproj/welcome.html"
+sed "s/@VERSION@/$VERSION/g" Resources/Installer/conclusion.html > "$stage/resources/en.lproj/conclusion.html"
+sed "s/@VERSION@/$VERSION/g" Resources/Installer/de.lproj/welcome.html > "$stage/resources/de.lproj/welcome.html"
+sed "s/@VERSION@/$VERSION/g" Resources/Installer/de.lproj/conclusion.html > "$stage/resources/de.lproj/conclusion.html"
 
 mkdir -p "$(dirname "$OUTPUT")"
 rm -f "$OUTPUT"
