@@ -220,6 +220,36 @@ final class CoreTests: XCTestCase {
         XCTAssertNoThrow(try badDNS.validated())
     }
 
+    func testSmallPrefixesDoNotAllocatePeers() {
+        var settings = WireGuardSettings(
+            privateKey: WireGuardKey.generatePrivateKey(),
+            address: "10.77.0.1/32"
+        )
+        XCTAssertNil(WireGuardConfig.nextAvailableAddress(settings: settings, peers: []))
+        settings.address = "10.77.0.1/31"
+        XCTAssertNil(WireGuardConfig.nextAvailableAddress(settings: settings, peers: []))
+    }
+
+    func testPeerAddressAndKeyValidation() {
+        var outside = makeTestState(users: ["alice"])
+        outside.peers[0].address = "10.88.0.2"
+        XCTAssertThrowsError(try outside.validated())
+
+        var serverAddress = makeTestState(users: ["alice"])
+        serverAddress.peers[0].address = "10.77.0.1"
+        XCTAssertThrowsError(try serverAddress.validated())
+
+        var mismatch = makeTestState(users: ["alice"])
+        mismatch.peers[0].publicKey = WireGuardKey.publicKey(
+            fromPrivateKey: WireGuardKey.generatePrivateKey()
+        )!
+        XCTAssertThrowsError(try mismatch.validated())
+
+        var duplicate = makeTestState(users: ["alice"])
+        duplicate.peers.append(duplicate.peers[0])
+        XCTAssertThrowsError(try duplicate.validated())
+    }
+
     func testConfigRenderingSanitizesControlCharacters() {
         var badName = makeTestState(users: ["alice"])
         badName.peers[0].name = "bad\n[Interface]"

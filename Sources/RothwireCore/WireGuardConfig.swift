@@ -39,12 +39,14 @@ public struct Cidr4: Equatable, Sendable {
     /// `10.77.0.0/24`
     public var subnet: String { "\(networkAddress)/\(prefix)" }
 
-    /// First/last usable host offset inside this network.
-    public var hostRange: ClosedRange<UInt32> {
-        if prefix >= 31 { return 1...1 }
+    /// First/last usable host address inside this network. Point-to-point and
+    /// single-address prefixes are not allocated to clients by this server.
+    public var hostRange: ClosedRange<UInt32>? {
+        if prefix >= 31 { return nil }
         let first = network + 1
         let last = broadcast - 1
-        return first...max(first, last)
+        guard first <= last else { return nil }
+        return first...last
     }
 
     public static func parseIPv4(_ string: String) -> UInt32? {
@@ -365,7 +367,7 @@ public enum WireGuardConfig {
         for peer in peers {
             if let ip = Cidr4.parseIPv4(peer.address) { used.insert(ip) }
         }
-        let range = cidr.hostRange
+        guard let range = cidr.hostRange else { return nil }
         var candidate = range.lowerBound
         while candidate <= range.upperBound {
             if !used.contains(candidate) {

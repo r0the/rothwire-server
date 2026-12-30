@@ -262,6 +262,8 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
     case invalidEndpoint(String)
     case invalidPeerName(String)
     case invalidDNS(String)
+    case duplicatePeer(String)
+    case invalidKeyPair(String)
     case invalidDynDNS(String)
 
     public var errorDescription: String? {
@@ -274,6 +276,8 @@ public enum StateValidationError: Error, LocalizedError, Equatable {
         case .invalidEndpoint(let value): return "Ungültiger Endpoint: \(value)"
         case .invalidPeerName(let value): return "Ungültiger Peer-Name: \(value)"
         case .invalidDNS(let value): return "Ungültiger DNS-Wert: \(value)"
+        case .duplicatePeer(let value): return "Doppelter Peer: \(value)"
+        case .invalidKeyPair(let value): return "Public/Private-Key-Paar passt nicht: \(value)"
         case .invalidDynDNS(let problem): return "DynDNS: \(problem)"
         }
     }
@@ -296,7 +300,9 @@ extension DesiredState {
         guard let cidr = Cidr4(wireguard.address) else {
             throw StateValidationError.invalidAddress(wireguard.address)
         }
-        _ = cidr
+        if !copy.peers.isEmpty && cidr.prefix >= 31 {
+            throw StateValidationError.invalidAddress(wireguard.address)
+        }
         guard (1...65535).contains(wireguard.listenPort) else {
             throw StateValidationError.invalidPort(wireguard.listenPort)
         }
@@ -317,6 +323,10 @@ extension DesiredState {
         if let problem = copy.dynDNS.validationError {
             throw StateValidationError.invalidDynDNS(problem)
         }
+        var addresses = Set<UInt32>()
+        var ids = Set<UUID>()
+        var names = Set<String>()
+        var publicKeys = Set<String>()
         for index in copy.peers.indices {
             let peer = copy.peers[index]
             let name = peer.name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -325,15 +335,40 @@ extension DesiredState {
                 throw StateValidationError.invalidPeerName(peer.name)
             }
             copy.peers[index].name = name
-            guard Cidr4(peer.address + "/32") != nil else {
+            guard let peerCIDR = Cidr4(peer.address + "/32") else {
                 throw StateValidationError.invalidAddress(peer.address)
+            }
+            let address = peerCIDR.address
+            guard address >= cidr.network, address <= cidr.broadcast,
+                  address != cidr.address, address != cidr.network, address != cidr.broadcast else {
+                throw StateValidationError.invalidAddress(peer.address)
+            }
+            guard !addresses.contains(address) else {
+                throw StateValidationError.duplicatePeer("Adresse \(peer.address)")
+            }
+            guard !ids.contains(peer.id) else {
+                throw StateValidationError.duplicatePeer("ID \(peer.id.uuidString)")
+            }
+            let normalizedName = name.lowercased()
+            guard !names.contains(normalizedName) else {
+                throw StateValidationError.duplicatePeer("Name \(name)")
             }
             guard WireGuardKey.isValidKey(peer.publicKey), WireGuardKey.isValidKey(peer.privateKey) else {
                 throw StateValidationError.invalidPrivateKey
             }
+            guard WireGuardKey.publicKey(fromPrivateKey: peer.privateKey) == peer.publicKey else {
+                throw StateValidationError.invalidKeyPair(peer.name)
+            }
+            guard !publicKeys.contains(peer.publicKey) else {
+                throw StateValidationError.duplicatePeer("Public Key \(peer.name)")
+            }
             if let psk = peer.presharedKey, !WireGuardKey.isValidKey(psk) {
                 throw StateValidationError.invalidPrivateKey
             }
+            addresses.insert(address)
+            ids.insert(peer.id)
+            names.insert(normalizedName)
+            publicKeys.insert(peer.publicKey)
         }
         return copy
     }
