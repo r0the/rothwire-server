@@ -1085,6 +1085,16 @@ struct SystemView: View {
                         InfoRow(label: model.text("App"), value: "Version \(rothwireVersion)")
                     }
                 }
+                if !model.bundledWireGuardTools.isEmpty {
+                    GlassPanel {
+                        VStack(alignment: .leading, spacing: 8) {
+                            Text(model.text("WireGuard-Werkzeuge")).font(.headline)
+                            ForEach(model.bundledWireGuardTools, id: \.name) { tool in
+                                InfoRow(label: tool.displayName, value: "Version \(tool.version)")
+                            }
+                        }
+                    }
+                }
             }
             .padding(20)
         }

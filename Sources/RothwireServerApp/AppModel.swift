@@ -16,6 +16,7 @@ final class AppModel: ObservableObject {
     @Published var language: AppLanguage
 
     let paths = RothwirePaths.default()
+    let bundledWireGuardTools = WireGuardToolVersions.load()
     private var timer: Timer?
     private var stateRevision: String?
     private var stateExists = false
