@@ -653,7 +653,8 @@ public final class DaemonEngine {
         do {
             try statusStore.save(snapshot)
         } catch {
-            fputs("rothwire-serverd: could not write status: \(error.localizedDescription)\n", stderr)
+            let message = AppLocalizer(language: .english).text(error.localizedDescription)
+            fputs("rothwire-serverd: could not write status: \(message)\n", stderr)
         }
     }
 }

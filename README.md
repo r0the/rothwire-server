@@ -29,7 +29,7 @@ Switches take effect immediately. With SSH and VNC, the service and port are als
 
 ## Checks
 
-- **SSH** – `Include` in `sshd_config`, drop-in present/up to date, effective configuration (`sshd -T`: keys only, no root, `AllowUsers`), service active, port 22 listening, and per user account + `authorized_keys` with correct permissions. When “off”: service disabled and port 22 closed.
+- **SSH** – `Include` in `sshd_config`, drop-in present/up to date, effective configuration (`sshd -T`: keys only, no root, `AllowUsers`), service active, port 22 listening, and per user account + `authorized_keys` with correct permissions. Per-user entries are also classified for post-quantum hybrid signature algorithms (`ssh-mldsa44-ed25519`, `ssh-mldsa87-p384`, including certificate variants); classical or unknown algorithms produce a migration warning. PQ support requires an OpenSSH version with those algorithms. When “off”: service disabled and port 22 closed.
 - **VNC** – Screen Sharing active (the launchd service is socket-activated; the override and port 5900 are checked), access for the configured users (group `com.apple.access_screensharing`), display present (headless warning). When “off”: Screen Sharing disabled and port 5900 closed.
 - **WireGuard** – tools present, interface with address active, configuration file current (`0600`, root), UDP port bound, public IP determinable, reachability via the public IP (external UDP probe service, verified by a packet capture on the bound UDP port; router port forwarding remains manual), endpoint for client profiles (DynDNS hostname, otherwise manual endpoint, otherwise public IP, otherwise local IP), and unrelated WireGuard services and interfaces. Handshake age and transfer per client appear on the **Clients** page, not under WireGuard.
 - **DynDNS** – configuration (update URL and hostname valid) and last update (success/error, current IP), **DynDNS** page.
@@ -79,6 +79,8 @@ The state/OpenCode owner is determined during installation via `ROTHWIRE_OWNER` 
 `scripts/make-icon.sh` generates `Resources/RothwireServer.icns` from `app-icon.svg` (requires Homebrew `cairo`; the finished `.icns` is in the repo). The package is, like the app, only ad-hoc signed and intended for local use. Installer welcome and conclusion pages are available in English and German; `make-pkg.sh` generates the English fallback, `en.lproj`, and `de.lproj` resources.
 
 ## CLI
+
+CLI help, errors, status/check output, events, JSON snapshots, and daemon logs are English. Configuration payloads are data and are not translated.
 
 ```sh
 rothwire-server status            # last status of the service (--json for machine-readable output)

@@ -6,36 +6,62 @@ signal(SIGPIPE, SIG_IGN)
 let paths = RothwirePaths.default()
 let apiClient = DaemonAPIClient()
 let statusStore = StatusStore(paths: paths)
+let english = AppLocalizer(language: .english)
 var stateRevision: String?
 var stateExists = false
 
+func englishText(_ source: String) -> String {
+    english.text(source)
+}
+
+func englishCheck(_ check: CheckResult) -> CheckResult {
+    english.check(check)
+}
+
+func englishSnapshot(_ snapshot: StatusSnapshot) -> StatusSnapshot {
+    var copy = snapshot
+    copy.stateError = snapshot.stateError.map(englishText)
+    copy.checks = snapshot.checks.map(englishCheck)
+    copy.recentEvents = snapshot.recentEvents.map { event in
+        var localized = event
+        localized.message = englishText(event.message)
+        return localized
+    }
+    if var reconcile = snapshot.latestReconcile {
+        reconcile.changes = reconcile.changes.map(englishText)
+        reconcile.errors = reconcile.errors.map(englishText)
+        copy.latestReconcile = reconcile
+    }
+    return copy
+}
+
 func writeErr(_ message: String) {
-    FileHandle.standardError.write(Data((message + "\n").utf8))
+    FileHandle.standardError.write(Data((englishText(message) + "\n").utf8))
 }
 
 func fail(_ message: String, code: Int32 = 1) -> Never {
-    writeErr("rothwire-server: \(message)")
+    writeErr("rothwire-server: \(englishText(message))")
     exit(code)
 }
 
 func printHelp() {
     print("""
-    rothwire-server \(rothwireVersion) – Steuerung und Diagnose für Rothwire Server
+    rothwire-server \(rothwireVersion) – Control and diagnostics for Rothwire Server
 
-    Aufrufe:
-      rothwire-server status [--json]            Letzten Status des Hintergrunddienstes anzeigen
-      rothwire-server check [--direct] [--json]  Checks anzeigen (--direct: direkt auf diesem Mac, ohne Dienst)
+    Usage:
+      rothwire-server status [--json]            Show the last background service status
+      rothwire-server check [--direct] [--json]  Show checks (--direct: check this Mac directly, without the service)
       rothwire-server init [--users a,b] [--enable] [--endpoint host] [--force]
-                                               Zustandsdatei anlegen (normalerweise macht das die App)
-      rothwire-server peer list                  WireGuard-Clients auflisten
+                                                 Create the state file (normally done by the app)
+      rothwire-server peer list                  List WireGuard clients
       rothwire-server peer add <name> [--no-psk]
-                                               Client anlegen und Client-Konfiguration ausgeben
-      rothwire-server peer conf <name>           Client-Konfiguration ausgeben (Standard-.conf)
-      rothwire-server peer remove <name>         Client entfernen
-      rothwire-server version                    Version anzeigen
+                                                 Create a client and print its configuration
+      rothwire-server peer conf <name>           Print the client configuration (standard .conf)
+      rothwire-server peer remove <name>         Remove a client
+      rothwire-server version                    Show the version
 
-    Zustandsdatei: \(paths.stateFileURL.path)
-    Statusdatei:   \(paths.statusFileURL.path)
+    State file: \(paths.stateFileURL.path)
+    Status file: \(paths.statusFileURL.path)
     """)
 }
 
@@ -60,33 +86,35 @@ func stateLabel(_ state: CheckState) -> String {
     case .ok: return "OK    "
     case .info: return "INFO  "
     case .warning: return "WARN  "
-    case .error: return "FEHLER"
-    case .disabled: return "AUS   "
+    case .error: return "ERROR "
+    case .disabled: return "OFF   "
     }
 }
 
 func printChecks(_ checks: [CheckResult], snapshot: StatusSnapshot?) {
     var lastCategory = ""
     for check in checks where check.state != .disabled {
-        if check.category != lastCategory {
-            print("\n[\(check.category)]")
-            lastCategory = check.category
+        let localized = englishCheck(check)
+        if localized.category != lastCategory {
+            print("\n[\(localized.category)]")
+            lastCategory = localized.category
         }
-        print("  \(stateLabel(check.state))  \(check.title): \(check.actual)")
-        if check.state != .ok, let hint = check.hint, !hint.isEmpty {
+        print("  \(stateLabel(localized.state))  \(localized.title): \(localized.actual)")
+        if localized.state != .ok, let hint = localized.hint, !hint.isEmpty {
             print("            → \(hint)")
         }
     }
     if let snapshot {
-        print("\nZusammenfassung: \(snapshot.errorCount) Fehler, \(snapshot.warningCount) Warnungen")
-        if let reconcile = snapshot.latestReconcile, !reconcile.changes.isEmpty || !reconcile.errors.isEmpty {
-            print("Letzte Anpassung: \(timestampFormatter.string(from: reconcile.at))")
+        let localized = englishSnapshot(snapshot)
+        print("\nSummary: \(localized.errorCount) errors, \(localized.warningCount) warnings")
+        if let reconcile = localized.latestReconcile, !reconcile.changes.isEmpty || !reconcile.errors.isEmpty {
+            print("Last reconciliation: \(timestampFormatter.string(from: reconcile.at))")
             for change in reconcile.changes { print("  + \(change)") }
             for error in reconcile.errors { print("  ! \(error)") }
         }
-        if !snapshot.recentEvents.isEmpty {
-            print("\nLetzte Ereignisse:")
-            for event in snapshot.recentEvents.prefix(8) {
+        if !localized.recentEvents.isEmpty {
+            print("\nRecent events:")
+            for event in localized.recentEvents.prefix(8) {
                 print("  \(timestampFormatter.string(from: event.at))  \(event.isError ? "!" : "·") \(event.message)")
             }
         }
@@ -102,11 +130,11 @@ func loadStateOrFail() -> DesiredState {
             fail(error)
         }
         guard let state = result.state else {
-            fail("Kein gültiger Zustand gefunden (\(paths.stateFileURL.path)). Zuerst „rothwire-server init“ oder die App verwenden.")
+            fail("No valid state found (\(paths.stateFileURL.path)). Run ‘rothwire-server init’ or use the app first.")
         }
         return state
     } catch {
-        fail("Zustand nicht lesbar: \(error.localizedDescription)")
+        fail("State could not be read: \(englishText(error.localizedDescription))")
     }
 }
 
@@ -120,7 +148,7 @@ func saveState(_ state: DesiredState) {
         stateRevision = updated.revision
         stateExists = updated.exists
     } catch {
-        fail("Zustand konnte nicht gespeichert werden: \(error.localizedDescription)")
+        fail("State could not be saved: \(englishText(error.localizedDescription))")
     }
 }
 
@@ -143,7 +171,7 @@ func flag(_ name: String) -> Bool {
 
 func option(_ name: String) -> String? {
     guard let index = arguments.firstIndex(of: name) else { return nil }
-    guard index + 1 < arguments.count else { fail("Wert für \(name) fehlt") }
+    guard index + 1 < arguments.count else { fail("Missing value for \(name)") }
     let value = arguments[index + 1]
     arguments.removeSubrange(index...(index + 1))
     return value
@@ -159,19 +187,19 @@ case "help", "--help", "-h":
 case "status":
     let asJSON = flag("--json")
     guard let snapshot = statusStore.load() else {
-        fail("Kein Status verfügbar (\(paths.statusFileURL.path)). Läuft der Hintergrunddienst (rothwire-serverd)?")
+        fail("No status available (\(paths.statusFileURL.path)). Is the background service (rothwire-serverd) running?")
     }
     if asJSON {
-        print(encodeJSON(snapshot))
+        print(encodeJSON(englishSnapshot(snapshot)))
     } else {
         let age = Int(Date().timeIntervalSince(snapshot.generatedAt))
-        print("Rothwire Server \(snapshot.daemon.version) – Status von \(timestampFormatter.string(from: snapshot.generatedAt)) (vor \(max(0, age)) s)")
-        print("Daemon: PID \(snapshot.daemon.pid), Intervall \(Int(snapshot.daemon.checkInterval)) s")
+        print("Rothwire Server \(snapshot.daemon.version) – status from \(timestampFormatter.string(from: snapshot.generatedAt)) (age \(max(0, age)) s)")
+        print("Daemon: PID \(snapshot.daemon.pid), interval \(Int(snapshot.daemon.checkInterval)) s")
         if let error = snapshot.stateError {
-            print("Zustandsfehler: \(error)")
+            print("State error: \(englishText(error))")
         }
         if !snapshot.stateLoaded {
-            print("\nNoch nicht eingerichtet: keine Zustandsdatei unter \(paths.stateFileURL.path).")
+            print("\nNot initialized yet: no state file at \(paths.stateFileURL.path).")
         }
         printChecks(snapshot.checks, snapshot: snapshot)
     }
@@ -191,17 +219,18 @@ case "check":
             isRoot: geteuid() == 0
         )
         if asJSON {
-            print(encodeJSON(checks))
+            print(encodeJSON(checks.map(englishCheck)))
         } else {
-            print("Direkte Prüfung (ohne Hintergrunddienst, \(geteuid() == 0 ? "als root" : "ohne root"))")
+            let privilege = geteuid() == 0 ? "root" : "unprivileged"
+            print("Direct check (without background service, \(privilege))")
             printChecks(checks, snapshot: nil)
         }
     } else {
         guard let snapshot = statusStore.load() else {
-            fail("Kein Status verfügbar. Entweder den Hintergrunddienst starten oder „rothwire-server check --direct“ verwenden.")
+            fail("No status available. Start the background service or use ‘rothwire-server check --direct’.")
         }
         if asJSON {
-            print(encodeJSON(snapshot))
+            print(encodeJSON(englishSnapshot(snapshot)))
         } else {
             printChecks(snapshot.checks, snapshot: snapshot)
         }
@@ -216,32 +245,32 @@ case "init":
     do {
         current = try apiClient.getState()
     } catch {
-        fail("Zustand konnte nicht gelesen werden: \(error.localizedDescription)")
+        fail("State could not be read: \(englishText(error.localizedDescription))")
     }
     stateRevision = current.revision
     stateExists = current.exists
     if current.exists && !force {
-        fail("Zustand existiert bereits (\(paths.stateFileURL.path)). Mit --force überschreiben.")
+        fail("State already exists (\(paths.stateFileURL.path)). Use --force to overwrite it.")
     }
     let currentUser = NSUserName()
     let users: [String]?
     if let usersOption {
         let parsed = usersOption.split(separator: ",").map { String($0) }
         let sanitized = DesiredState.sanitizedUsers(parsed)
-        guard !sanitized.isEmpty else { fail("Keine gültigen Benutzernamen in --users") }
+        guard !sanitized.isEmpty else { fail("No valid usernames in --users") }
         users = sanitized
     } else {
         users = [currentUser]
     }
     let state = DesiredState.initial(currentUser: currentUser, users: users, enableAll: enable, endpoint: endpoint)
     saveState(state)
-    print("Zustand angelegt: \(paths.stateFileURL.path)")
-    print("Benutzer: \(state.users.joined(separator: ", "))")
-    print("Features: SSH \(state.features.ssh ? "an" : "aus"), VNC \(state.features.vnc ? "an" : "aus"), WireGuard \(state.features.wireguard ? "an" : "aus")")
-    print("Der Hintergrunddienst übernimmt die Änderungen automatisch, sobald er läuft.")
+    print("State created: \(paths.stateFileURL.path)")
+    print("Users: \(state.users.joined(separator: ", "))")
+    print("Features: SSH \(state.features.ssh ? "on" : "off"), VNC \(state.features.vnc ? "on" : "off"), WireGuard \(state.features.wireguard ? "on" : "off")")
+    print("The background service applies changes automatically when it is running.")
 
 case "peer":
-    guard let sub = arguments.first else { fail("Unterbefehl fehlt: peer list|add|conf|remove") }
+    guard let sub = arguments.first else { fail("Missing peer subcommand: peer list|add|conf|remove") }
     let resolvedEndpoint: (DesiredState) -> ResolvedEndpoint = { state in
         WireGuardConfig.resolveEndpoint(
             settings: state.wireguard,
@@ -254,7 +283,7 @@ case "peer":
     case "list":
         let state = loadStateOrFail()
         if state.peers.isEmpty {
-            print("Keine Clients angelegt.")
+            print("No clients configured.")
         } else {
             for peer in state.peers {
                 print("\(peer.name)\t\(peer.address)\t\(peer.publicKey)")
@@ -262,48 +291,48 @@ case "peer":
         }
     case "add":
         let noPSK = flag("--no-psk")
-        guard let name = arguments.first else { fail("Name fehlt: peer add <name>") }
+        guard let name = arguments.first else { fail("Missing client name") }
         var state = loadStateOrFail()
         do {
             let peer = try state.addPeer(name: name, presharedKey: !noPSK)
             saveState(state)
-            writeErr("Client „\(peer.name)“ angelegt: \(peer.address)/32")
+            writeErr("Client ‘\(peer.name)’ created: \(peer.address)/32")
             let resolved = resolvedEndpoint(state)
             if state.wireguard.endpoint.isEmpty {
                 switch resolved.source {
                 case .dyndns:
-                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (DynDNS-Hostname)")
+                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (DynDNS hostname)")
                 case .publicIP:
-                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (öffentliche IP, von aussen erreichbar)")
+                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (public IP, reachable from outside)")
                 case .localIP:
-                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (lokale IP – öffentliche IP nicht erreichbar; UDP \(resolved.port) im Router freigeben)")
+                    writeErr("Endpoint: \(resolved.host):\(resolved.port) (local IP – public IP not reachable; forward UDP \(resolved.port) in the router)")
                 case .wireguardIP:
-                    writeErr("Hinweis: Endpoint noch nicht ermittelt (Status des Hintergrunddienstes fehlt) – Client-Profile verwenden die WireGuard-IP \(resolved.host).")
+                    writeErr("Hint: endpoint not yet determined (background service status missing) – client profiles use the WireGuard IP \(resolved.host).")
                 case .manual:
                     break
                 }
             }
             print(WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolved), terminator: "")
         } catch {
-            fail("Client konnte nicht angelegt werden: \(error.localizedDescription)")
+            fail("Client could not be created: \(englishText(error.localizedDescription))")
         }
     case "conf":
-        guard let name = arguments.first else { fail("Name fehlt: peer conf <name>") }
+        guard let name = arguments.first else { fail("Missing client name for peer conf") }
         let state = loadStateOrFail()
-        guard let peer = state.peer(named: name) else { fail("Client „\(name)“ nicht gefunden.") }
+        guard let peer = state.peer(named: name) else { fail("Client ‘\(name)’ not found.") }
         let resolved = resolvedEndpoint(state)
         print(WireGuardConfig.renderClientConf(state, peer: peer, endpoint: resolved), terminator: "")
     case "remove":
-        guard let name = arguments.first else { fail("Name fehlt: peer remove <name>") }
+        guard let name = arguments.first else { fail("Missing client name for peer remove") }
         var state = loadStateOrFail()
-        guard let peer = state.peer(named: name) else { fail("Client „\(name)“ nicht gefunden.") }
+        guard let peer = state.peer(named: name) else { fail("Client ‘\(name)’ not found.") }
         state.removePeer(id: peer.id)
         saveState(state)
-        print("Client „\(peer.name)“ entfernt.")
+        print("Client ‘\(peer.name)’ removed.")
     default:
-        fail("Unbekannter peer-Unterbefehl: \(sub)")
+        fail("Unknown peer subcommand: \(sub)")
     }
 
 default:
-    fail("Unbekannter Befehl „\(command)“. „rothwire-server help“ zeigt alle Aufrufe.")
+    fail("Unknown command ‘\(command)’. Use ‘rothwire-server help’ to list all commands.")
 }

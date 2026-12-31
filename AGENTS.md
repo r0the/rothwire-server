@@ -5,7 +5,7 @@
 - Documentation (including `README.md`) is in English.
 - App UI and installer pages, including check titles and hints, are multilingual in
   German and English.
-- CLI output remains German for now.
+- CLI output and daemon logs are English.
 - Work on the `main` branch only for now; do not create feature branches unless
   explicitly asked.
 - Keep `main` green: run `swift test` before committing.

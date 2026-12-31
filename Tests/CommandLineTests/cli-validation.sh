@@ -56,7 +56,7 @@ for args in '' 'help' '--help' '-h'; do
     # shellcheck disable=SC2086
     run "$CLI" $args
     expect_status 0
-    expect_stdout 'Aufrufe:'
+    expect_stdout 'Usage:'
     expect_empty_stderr
 done
 
@@ -71,24 +71,24 @@ done
 run "$CLI" 'not-a-command'
 expect_status 1
 expect_empty_stdout
-expect_stderr 'Unbekannter Befehl'
+expect_stderr 'Unknown command'
 
 run "$DAEMON"
 expect_status 64
 expect_empty_stdout
-expect_stderr 'Aufruf:'
+expect_stderr 'Usage:'
 
 for args in '--help' '-h'; do
     # shellcheck disable=SC2086
     run "$DAEMON" $args
     expect_status 64
     expect_empty_stdout
-    expect_stderr 'Aufruf:'
+    expect_stderr 'Usage:'
 done
 
 run "$DAEMON" '--not-an-option'
 expect_status 64
 expect_empty_stdout
-expect_stderr 'unbekanntes Argument'
+expect_stderr 'unknown argument'
 
 printf 'CLI and daemon usage validation passed\n'

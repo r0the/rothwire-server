@@ -24,7 +24,6 @@ final class AppModel: ObservableObject {
     private var consecutiveAPIFailures = 0
     private var hasLoadedAPIState = false
     private var pendingCandidate: DesiredState?
-    private var pendingFeatures: [Feature] = []
     private var toggleSaveInFlight = false
 
     private var apiClient: DaemonAPIClient { DaemonAPIClient() }
@@ -149,7 +148,6 @@ final class AppModel: ObservableObject {
         guard !toggleSaveInFlight, pendingCandidate != nil else { return }
         guard let currentRevision = stateRevision, status?.stateRevision == currentRevision else { return }
         pendingCandidate = nil
-        pendingFeatures.removeAll()
     }
 
     private func loadStateFromDisk() {
@@ -236,7 +234,6 @@ final class AppModel: ObservableObject {
         guard apiReachable else {
             toggleSaveInFlight = false
             pendingCandidate = nil
-            pendingFeatures.removeAll()
             saveError = "Daemon-API nicht verfügbar"
             loadStateFromDisk()
             return
@@ -261,7 +258,6 @@ final class AppModel: ObservableObject {
             self.toggleSaveInFlight = false
             guard let updated = result.state else {
                 self.pendingCandidate = nil
-                self.pendingFeatures.removeAll()
                 self.saveError = result.errorMessage
                 self.loadStateFromDisk()
                 return
@@ -317,9 +313,6 @@ final class AppModel: ObservableObject {
         candidate.features[feature] = enabled
         // Update the published state first so the switch responds immediately.
         state = candidate
-        if !pendingFeatures.contains(feature) {
-            pendingFeatures.append(feature)
-        }
         queueToggleSave(candidate)
     }
 
@@ -352,21 +345,13 @@ final class AppModel: ObservableObject {
             $0.feature == feature && !$0.id.hasPrefix("wg.peer.")
         }
         let enabled = state?.features[feature] ?? false
-        // Desired values always follow the current toggle synchronously.
-        checks = CheckEvaluator.desiredFeatureState(
+        // Desired values follow the current toggle synchronously. Actual values
+        // remain from the last daemon snapshot until a fresh revision arrives.
+        checks = CheckEvaluator.previewFeatureState(
             checks: checks,
             feature: feature,
             enabled: enabled
         )
-        if pendingFeatures.contains(feature), pendingCandidate != nil {
-            // Actual values remain explicitly pending until the daemon's
-            // revision-matched snapshot arrives.
-            checks = CheckEvaluator.previewFeatureState(
-                checks: checks,
-                feature: feature,
-                enabled: enabled
-            )
-        }
         if !includeDisabled {
             checks = checks.filter { $0.state != .disabled }
         }

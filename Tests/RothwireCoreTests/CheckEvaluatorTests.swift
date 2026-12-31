@@ -36,7 +36,7 @@ func makeHealthySystem(state initial: DesiredState = makeTestState()) -> Healthy
         try? fm.createDirectory(at: ssh, withIntermediateDirectories: true)
         try? fm.setAttributes([.posixPermissions: 0o700], ofItemAtPath: ssh.path)
         writeFile(ssh.appendingPathComponent("authorized_keys"),
-                  "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest\(index) \(user)@test\n", mode: 0o600)
+                  "ssh-mldsa44-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest\(index) \(user)@test\n", mode: 0o600)
         runner.stub("/usr/bin/dscl", [".", "-read", "/Users/\(user)", "NFSHomeDirectory"],
                     result: CommandResult(exitCode: 0, stdout: "NFSHomeDirectory: \(home.path)\n"))
         runner.stub("/usr/bin/id", ["-u", user], result: CommandResult(exitCode: 0, stdout: uid + "\n"))
@@ -267,7 +267,7 @@ final class CheckEvaluatorTests: XCTestCase {
         }
     }
 
-    func testFeatureChangePreviewUpdatesDesiredStatesImmediately() {
+    func testFeatureChangePreviewUpdatesOnlyDesiredStates() {
         let system = makeHealthySystem()
         let checks = CheckEvaluator(paths: system.paths).evaluate(
             state: system.state,
@@ -275,21 +275,31 @@ final class CheckEvaluatorTests: XCTestCase {
             runtime: system.runtime,
             isRoot: false
         )
+        let originalService = checks.first { $0.id == "vnc.service" }
+        let originalListen = checks.first { $0.id == "vnc.listen" }
+        let originalUsers = checks.first { $0.id == "vnc.users" }
+
         let disabled = CheckEvaluator.previewFeatureState(checks: checks, feature: .vnc, enabled: false)
         byID(disabled) { id in
             XCTAssertEqual(id["vnc.service"]?.desired, "deaktiviert")
-            XCTAssertEqual(id["vnc.service"]?.state, .info)
+            XCTAssertEqual(id["vnc.service"]?.state, originalService?.state)
+            XCTAssertEqual(id["vnc.service"]?.actual, originalService?.actual)
+            XCTAssertEqual(id["vnc.service"]?.hint, originalService?.hint)
+            XCTAssertEqual(id["vnc.service"]?.canFix, originalService?.canFix)
             XCTAssertEqual(id["vnc.listen"]?.desired, "Port 5900 geschlossen")
-            XCTAssertEqual(id["vnc.listen"]?.state, .info)
-            XCTAssertEqual(id["vnc.users"]?.state, .disabled)
+            XCTAssertEqual(id["vnc.listen"]?.state, originalListen?.state)
+            XCTAssertEqual(id["vnc.listen"]?.actual, originalListen?.actual)
+            XCTAssertEqual(id["vnc.users"]?.state, originalUsers?.state)
+            XCTAssertEqual(id["vnc.users"]?.actual, originalUsers?.actual)
         }
 
         let enabled = CheckEvaluator.previewFeatureState(checks: disabled, feature: .vnc, enabled: true)
         byID(enabled) { id in
             XCTAssertEqual(id["vnc.service"]?.desired, "Dienst aktiviert")
             XCTAssertEqual(id["vnc.listen"]?.desired, "Port 5900 lauscht")
-            XCTAssertEqual(id["vnc.users"]?.state, .info)
-            XCTAssertEqual(id["vnc.users"]?.actual, "noch nicht geprüft")
+            XCTAssertEqual(id["vnc.users"]?.state, originalUsers?.state)
+            XCTAssertEqual(id["vnc.users"]?.actual, originalUsers?.actual)
+            XCTAssertNotEqual(id["vnc.users"]?.actual, "noch nicht geprüft")
         }
     }
 

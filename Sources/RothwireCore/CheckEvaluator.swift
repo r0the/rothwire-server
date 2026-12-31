@@ -177,6 +177,7 @@ public struct CheckEvaluator: Sendable {
         // Per-user access.
         for user in users {
             out.append(sshUserCheck(user: user, t: t))
+            out.append(sshPostQuantumCheck(user: user, t: t))
         }
         if users.isEmpty {
             out.append(make("ssh.users", "SSH", "SSH-Benutzer", feature: .ssh, state: .error,
@@ -251,6 +252,42 @@ public struct CheckEvaluator: Sendable {
             }
             return make(id, "SSH", title, feature: .ssh, state: .error, desired: desired,
                         actual: "nicht prüfbar: \(error.localizedDescription)")
+        }
+    }
+
+    private func sshPostQuantumCheck(user: String, t: SystemToolkit) -> CheckResult {
+        let id = "ssh.user.\(user).pq"
+        let title = "Post-Quantum-SSH-Schlüssel \(user)"
+        let desired = "Mindestens ein Post-Quantum-Schlüssel"
+        guard let home = t.homeDirectory(of: user) else {
+            return make(id, "SSH", title, feature: .ssh, state: .info, desired: desired,
+                        actual: "Benutzerkonto oder Home-Verzeichnis nicht lesbar",
+                        hint: "Wird vom Hintergrunddienst geprüft.")
+        }
+        let keysPath = home + "/.ssh/authorized_keys"
+        do {
+            let data = try Data(contentsOf: URL(fileURLWithPath: keysPath))
+            let analysis = SSHKeyAlgorithms.analyze(String(decoding: data, as: UTF8.self))
+            if analysis.entryCount == 0 {
+                return make(id, "SSH", title, feature: .ssh, state: .info, desired: desired,
+                            actual: "Keine Schlüssel zur Prüfung")
+            }
+            if analysis.unknownCount > 0 {
+                return make(id, "SSH", title, feature: .ssh, state: .warning, desired: desired,
+                            actual: "\(analysis.unknownCount) Schlüssel mit unbekanntem Algorithmus",
+                            hint: "Unbekannte Algorithmusnamen prüfen oder durch unterstützte Hybrid-Schlüssel ersetzen.")
+            }
+            if analysis.classicalCount > 0 {
+                return make(id, "SSH", title, feature: .ssh, state: .warning, desired: desired,
+                            actual: "\(analysis.classicalCount) klassische Schlüssel, \(analysis.postQuantumCount) Post-Quantum-Schlüssel",
+                            hint: "Verwende ssh-mldsa44-ed25519 oder ssh-mldsa87-p384 und entferne klassische Schlüssel.")
+            }
+            return make(id, "SSH", title, feature: .ssh, state: .ok, desired: desired,
+                        actual: "\(analysis.postQuantumCount) Post-Quantum-Hybrid-Schlüssel")
+        } catch {
+            return make(id, "SSH", title, feature: .ssh, state: .info, desired: desired,
+                        actual: "nicht lesbar ohne Root",
+                        hint: "Wird vom Hintergrunddienst geprüft.")
         }
     }
 
@@ -873,36 +910,14 @@ public extension CheckEvaluator {
         }
     }
 
-    /// Previews the desired state while a feature change is being saved. The
-    /// actual state remains explicitly unchecked until the daemon publishes a
-    /// fresh snapshot; only the desired values are changed immediately.
+    /// Previews only the desired state while a feature change is being saved.
+    /// The previous actual state, actual text, hints, and repair flags remain
+    /// untouched until the daemon publishes a fresh snapshot.
     static func previewFeatureState(
         checks: [CheckResult],
         feature: Feature,
         enabled: Bool
     ) -> [CheckResult] {
-        desiredFeatureState(checks: checks, feature: feature, enabled: enabled).map { check in
-            guard check.feature == feature else { return check }
-            var preview = check
-            let isServiceCheck = (feature == .ssh && check.id == "ssh.service")
-                || (feature == .vnc && (check.id == "vnc.service" || check.id == "vnc.listen"))
-            if isServiceCheck {
-                preview.state = .info
-                preview.actual = "noch nicht geprüft"
-                preview.hint = nil
-                preview.canFix = false
-                return preview
-            }
-            if enabled {
-                preview.state = .info
-                preview.actual = "noch nicht geprüft"
-            } else {
-                preview.state = .disabled
-                preview.actual = "Feature ist aus"
-            }
-            preview.hint = nil
-            preview.canFix = false
-            return preview
-        }
+        desiredFeatureState(checks: checks, feature: feature, enabled: enabled)
     }
 }

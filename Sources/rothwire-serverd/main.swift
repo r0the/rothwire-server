@@ -2,15 +2,17 @@ import Foundation
 import RothwireCore
 import Darwin
 
+let english = AppLocalizer(language: .english)
+
 func printUsage() -> Never {
     let usage = """
-    rothwire-serverd \(rothwireVersion) – Hintergrunddienst für Rothwire Server
+    rothwire-serverd \(rothwireVersion) – Background service for Rothwire Server
 
-    Aufruf:
-      rothwire-serverd --owner <benutzer> [--tools <verzeichnis>] [--status <status.json>] [--interval <sekunden>]
+    Usage:
+      rothwire-serverd --owner <user> [--tools <directory>] [--status <status.json>] [--interval <seconds>]
 
-    Läuft als root über launchd. Der State liegt in einem root-eigenen Systemverzeichnis;
-    App und CLI verwenden die lokale Daemon-API mit Peer-UID-Autorisierung.
+    Runs as root via launchd. The state is stored in a root-owned system directory;
+    the app and CLI use the local daemon API with peer UID authorization.
     """
     FileHandle.standardError.write(Data((usage + "\n").utf8))
     exit(64)
@@ -35,7 +37,7 @@ while let arg = iterator.next() {
     case "--help", "-h":
         printUsage()
     default:
-        FileHandle.standardError.write(Data("rothwire-serverd: unbekanntes Argument \(arg)\n".utf8))
+        FileHandle.standardError.write(Data("rothwire-serverd: unknown argument \(arg)\n".utf8))
         exit(64)
     }
 }
@@ -45,16 +47,16 @@ guard let ownerName, !ownerName.isEmpty else {
 }
 
 guard geteuid() == 0 else {
-    FileHandle.standardError.write(Data("rothwire-serverd: muss als root laufen (launchd).\n".utf8))
+    FileHandle.standardError.write(Data("rothwire-serverd: must run as root (launchd).\n".utf8))
     exit(1)
 }
 
 guard let ownerEntry = getpwnam(ownerName) else {
-    FileHandle.standardError.write(Data("rothwire-serverd: Owner-Benutzer nicht gefunden\n".utf8))
+    FileHandle.standardError.write(Data("rothwire-serverd: owner user not found\n".utf8))
     exit(1)
 }
 guard let homePointer = ownerEntry.pointee.pw_dir else {
-    FileHandle.standardError.write(Data("rothwire-serverd: Home-Verzeichnis des Owners nicht gefunden\n".utf8))
+    FileHandle.standardError.write(Data("rothwire-serverd: owner home directory not found\n".utf8))
     exit(1)
 }
 let ownerUID = ownerEntry.pointee.pw_uid
@@ -83,7 +85,8 @@ do {
     try apiServer.start()
 } catch {
     apiServer.stop()
-    FileHandle.standardError.write(Data("rothwire-serverd: API konnte nicht gestartet werden: \(error.localizedDescription)\n".utf8))
+    let message = english.text(error.localizedDescription)
+    FileHandle.standardError.write(Data("rothwire-serverd: could not start API: \(message)\n".utf8))
     exit(1)
 }
 
@@ -99,7 +102,7 @@ for sig in [SIGTERM, SIGINT] {
     signalSources.append(source)
 }
 
-FileHandle.standardError.write(Data("rothwire-serverd \(rothwireVersion) gestartet (state: \(paths.stateFileURL.path), owner: \(ownerName), tools: \(toolsPath), interval: \(Int(interval))s)\n".utf8))
+FileHandle.standardError.write(Data("rothwire-serverd \(rothwireVersion) started (state: \(paths.stateFileURL.path), owner: \(ownerName), tools: \(toolsPath), interval: \(Int(interval))s)\n".utf8))
 engine.run()
 apiServer.stop()
-FileHandle.standardError.write(Data("rothwire-serverd beendet\n".utf8))
+FileHandle.standardError.write(Data("rothwire-serverd stopped\n".utf8))

@@ -2,9 +2,9 @@ import Foundation
 
 /// The languages supported by the graphical application.
 ///
-/// The daemon and CLI intentionally keep using the original German strings. The
-/// localizer is applied at the app boundary, so changing the language never
-/// changes the persisted status format or command-line output.
+/// The persisted status format keeps the original German source strings. The
+/// app applies the selected language at its boundary; the CLI applies English
+/// at its output boundary, including daemon-provided check and event text.
 public enum AppLanguage: String, CaseIterable, Sendable {
     case german
     case english
@@ -28,8 +28,8 @@ public enum AppLanguage: String, CaseIterable, Sendable {
 /// Applies the app's German source strings to the selected language.
 ///
 /// Check results are produced by the daemon in German for compatibility with the
-/// CLI and status file. This type creates a localized copy for SwiftUI without
-/// mutating the daemon's snapshot.
+/// status file. This type creates a localized copy for SwiftUI or the English CLI
+/// without mutating the daemon's snapshot.
 public struct AppLocalizer: Sendable {
     public let language: AppLanguage
 
@@ -375,6 +375,7 @@ public struct AppLocalizer: Sendable {
         // Interpolated check templates. Captures are protected from phrase
         // replacement so user names and other values remain unchanged.
         "SSH-Zugang %@": "SSH access %@",
+        "Post-Quantum-SSH-Schlüssel %@": "Post-quantum SSH key %@",
         "Client %@": "Client %@",
         "Benutzer %@ mit hinterlegtem Public Key": "User %@ with public key",
         "Key-only-Konfiguration für %@": "Key-only configuration for %@",
@@ -393,6 +394,7 @@ public struct AppLocalizer: Sendable {
         "Key-only-Anmeldung, AllowUsers %@": "Key-only login, AllowUsers %@",
         "aktiv, Port 22 lauscht": "active, port 22 listening",
         "deaktiviert, Port 22 geschlossen": "disabled, port 22 closed",
+        "Mindestens ein Post-Quantum-Schlüssel": "At least one post-quantum key",
         "mindestens ein Benutzer": "at least one user",
         "Dienst aktiviert": "Service enabled",
         "deaktiviert": "disabled",
@@ -438,6 +440,7 @@ public struct AppLocalizer: Sendable {
         "keine Benutzer konfiguriert": "no users configured",
         "Benutzerkonto existiert nicht": "User account does not exist",
         "authorized_keys ist leer": "authorized_keys is empty",
+        "Keine Schlüssel zur Prüfung": "No keys to check",
         "%@ Schlüssel hinterlegt": "%@ keys installed",
         "nicht lesbar ohne Root": "not readable without root",
         "Kein ~/.ssh-Verzeichnis": "No ~/.ssh directory",
@@ -512,6 +515,9 @@ public struct AppLocalizer: Sendable {
         "In den Einstellungen Benutzer hinzufügen.": "Add users in Settings.",
         "Benutzer %@ ist auf diesem Mac nicht angelegt.": "User %@ has not been created on this Mac.",
         "Öffentlichen Schlüssel in %@ hinterlegen.": "Install the public key in %@.",
+        "Unbekannte Algorithmusnamen prüfen oder durch unterstützte Hybrid-Schlüssel ersetzen.": "Check unknown algorithm names or replace them with supported hybrid keys.",
+        "Verwende ssh-mldsa44-ed25519 oder ssh-mldsa87-p384 und entferne klassische Schlüssel.": "Use ssh-mldsa44-ed25519 or ssh-mldsa87-p384 and remove classical keys.",
+        "Benutzerkonto oder Home-Verzeichnis nicht lesbar": "User account or home directory is not readable",
         "Bildschirmfreigabe wird aktiviert (ggf. in den Systemeinstellungen bestätigen).": "Screen sharing will be enabled (confirm in System Settings if necessary).",
         "Bildschirmfreigabe wird deaktiviert.": "Screen sharing will be disabled.",
         "Bildschirmfreigabe starten.": "Start screen sharing.",
@@ -818,6 +824,10 @@ public struct AppLocalizer: Sendable {
         (#"^zusätzlich: (.+)$"#, "additional: $1"),
         (#"^%@ Schlüssel hinterlegt$"#, "%@ keys installed"),
         (#"^(\d+) Schlüssel hinterlegt$"#, "$1 keys installed"),
+        (#"^Post-Quantum-SSH-Schlüssel (.+)$"#, "Post-quantum SSH key $1"),
+        (#"^(\d+) Schlüssel mit unbekanntem Algorithmus$"#, "$1 keys with an unknown algorithm"),
+        (#"^(\d+) klassische Schlüssel, (\d+) Post-Quantum-Schlüssel$"#, "$1 classical keys, $2 post-quantum keys"),
+        (#"^(\d+) Post-Quantum-Hybrid-Schlüssel$"#, "$1 post-quantum hybrid keys"),
         (#"^Benutzer (.+) ist auf diesem Mac nicht angelegt\.$"#, "User $1 has not been created on this Mac."),
         (#"^Öffentlichen Schlüssel in (.+) hinterlegen\.$"#, "Install the public key in $1."),
         (#"^~/.ssh ist für Gruppe/Andere beschreibbar \((.+)\)$"#, "~/.ssh is writable by group/others ($1)"),
