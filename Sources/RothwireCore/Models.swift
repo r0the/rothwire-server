@@ -1,7 +1,7 @@
 import Foundation
 
 /// Version of the whole project. Keep in sync with the VERSION file.
-public let rothwireVersion = "0.6.16"
+public let rothwireVersion = "0.6.17"
 
 public enum Feature: String, Codable, CaseIterable, Sendable {
     case ssh
@@ -153,6 +153,9 @@ public struct DesiredState: Codable, Equatable, Sendable {
     public var wireguard: WireGuardSettings
     public var peers: [Peer]
     public var dynDNS: DynDNSSettings
+    /// Enables the stricter checks for an unattended Mac used only as a server:
+    /// sleep must be disabled and FileVault must be off.
+    public var pureServerMode: Bool
 
     public init(
         schemaVersion: Int = 1,
@@ -160,7 +163,8 @@ public struct DesiredState: Codable, Equatable, Sendable {
         users: [String],
         wireguard: WireGuardSettings,
         peers: [Peer] = [],
-        dynDNS: DynDNSSettings = DynDNSSettings()
+        dynDNS: DynDNSSettings = DynDNSSettings(),
+        pureServerMode: Bool = true
     ) {
         self.schemaVersion = schemaVersion
         self.features = features
@@ -168,6 +172,7 @@ public struct DesiredState: Codable, Equatable, Sendable {
         self.wireguard = wireguard
         self.peers = peers
         self.dynDNS = dynDNS
+        self.pureServerMode = pureServerMode
     }
 
     public init(from decoder: Decoder) throws {
@@ -179,6 +184,7 @@ public struct DesiredState: Codable, Equatable, Sendable {
             ?? WireGuardSettings(privateKey: "")
         peers = try c.decodeIfPresent([Peer].self, forKey: .peers) ?? []
         dynDNS = try c.decodeIfPresent(DynDNSSettings.self, forKey: .dynDNS) ?? DynDNSSettings()
+        pureServerMode = try c.decodeIfPresent(Bool.self, forKey: .pureServerMode) ?? true
     }
 
     /// Initial state for a fresh installation. Server keys are generated here.
@@ -186,7 +192,8 @@ public struct DesiredState: Codable, Equatable, Sendable {
         currentUser: String,
         users: [String]? = nil,
         enableAll: Bool = false,
-        endpoint: String = ""
+        endpoint: String = "",
+        pureServerMode: Bool = true
     ) -> DesiredState {
         DesiredState(
             features: FeatureFlags(ssh: enableAll, vnc: enableAll, wireguard: enableAll, opencode: enableAll),
@@ -198,7 +205,8 @@ public struct DesiredState: Codable, Equatable, Sendable {
                 endpoint: endpoint.trimmingCharacters(in: .whitespacesAndNewlines),
                 dns: ""
             ),
-            peers: []
+            peers: [],
+            pureServerMode: pureServerMode
         )
     }
 

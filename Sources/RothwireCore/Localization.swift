@@ -149,7 +149,11 @@ public struct AppLocalizer: Sendable {
                 || german.hasPrefix("nicht aktiv:")
                 || german.hasPrefix("sshd -T fehlgeschlagen:")
                 || german.hasPrefix("fehlgeschlagen:")
+                || german.hasPrefix("Fehler:")
                 || german.hasPrefix("Bildschirmfreigabe-ACL konnte nicht geprüft werden:")
+                || german.hasPrefix("WireGuard-Tunnel gestoppt (")
+                || german.hasPrefix("WireGuard-Tunnel konnte nicht gestartet werden:")
+                || german.hasPrefix("WireGuard-Peers konnten nicht angewendet werden:")
             var values: [String] = []
             for index in 1..<match.numberOfRanges {
                 let range = match.range(at: index)
@@ -253,6 +257,9 @@ public struct AppLocalizer: Sendable {
         "Überwachung des OpenCode-Servers auf diesem Mac.": "Monitor the OpenCode server on this Mac.",
         "Systemchecks, Dateien und Versionen.": "System checks, files, and versions.",
         "Benutzer und WireGuard-Einstellungen.": "Users and WireGuard settings.",
+        "Serverbetrieb": "Server operation",
+        "Reiner Serverbetrieb": "Pure server mode",
+        "Nur in diesem Modus werden Ruhezustand und FileVault (aus) geprüft.": "Only in this mode are Sleep and FileVault (off) checked.",
         "Dienst nicht erreichbar": "Service not reachable",
         "Jetzt prüfen & reparieren": "Check & repair now",
         "an": "on",
@@ -358,11 +365,13 @@ public struct AppLocalizer: Sendable {
         "VNC-Port": "VNC port",
         "VNC-Zugriff": "VNC access",
         "WireGuard-Werkzeuge": "WireGuard tools",
+        "WireGuard-Werkzeuge fehlen: %@": "WireGuard tools are missing: %@",
         "Tunnel-Interface": "Tunnel interface",
         "Tunnel-Konfiguration": "Tunnel configuration",
         "Endpoint über öffentliche IP erreichbar": "Endpoint reachable via public IP",
         "Endpoint für Client-Profile": "Endpoint for client profiles",
         "DynDNS-Konfiguration": "DynDNS configuration",
+        "DynDNS-Update": "DynDNS update",
         "Dienst": "Service",
         "Server-Prozess": "Server process",
         "Ruhezustand": "Sleep",
@@ -587,6 +596,10 @@ public struct AppLocalizer: Sendable {
         "State-Konflikt: %@": "State conflict: %@",
         "Daemon-API nicht verfügbar: %@": "Daemon API is not available: %@",
         "API-Fehler: %@": "API error: %@",
+        "API-Anfrage konnte nicht verarbeitet werden": "API request could not be processed",
+        "Peer-Credentials konnten nicht gelesen werden": "Peer credentials could not be read",
+        "Unbekannte Peer-Credential-Version": "Unknown peer credential version",
+        "Socket-Timeout": "Socket timeout",
         "Temporäre Datei konnte nicht sicher erstellt werden: %@": "The temporary file could not be created safely: %@",
 
         // Daemon events and status details displayed by the app.
@@ -611,7 +624,8 @@ public struct AppLocalizer: Sendable {
         "Zustand ungültig – alle Features deaktiviert: %@": "State invalid – all features disabled: %@",
         "Unbekannter API-Fehler": "Unknown API error",
         "Anfrage ist zu groß": "Request is too large",
-        "Ungültiger Frame-Länge": "Invalid frame length",
+        "Ungültige Frame-Länge": "Invalid frame length",
+        "(ungültiger Server-Schlüssel)": "(invalid server key)",
         "Installierte Version nicht ermittelbar.": "Installed version cannot be determined.",
         "Aktuelle Version nicht abrufbar.": "Current version cannot be retrieved.",
         "SSH-Drop-in geschrieben": "SSH drop-in written",
@@ -645,6 +659,15 @@ public struct AppLocalizer: Sendable {
         "Probe abgelaufen": "Probe timed out",
         "keine UDP-Probe auf Port %@ empfangen": "No UDP probe received on port %@",
         "wireguard-go konnte nicht gestartet werden: %@": "wireguard-go could not be started: %@",
+        "wireguard-go beendete sich (Status %@)": "wireguard-go exited (status %@)",
+        "wireguard-go beendete sich (Status %@); Neustart wird versucht.": "wireguard-go exited (status %@); restarting.",
+        "Tunnel-Konfiguration geschrieben": "Tunnel configuration written",
+        "Tunnel-Konfiguration entfernt": "Tunnel configuration removed",
+        "WireGuard-Tunnel gestartet (%@)": "WireGuard tunnel started (%@)",
+        "WireGuard-Tunnel gestoppt (%@)": "WireGuard tunnel stopped (%@)",
+        "WireGuard-Tunnel konnte nicht gestartet werden: %@": "WireGuard tunnel could not be started: %@",
+        "WireGuard-Peers/Konfiguration angewendet": "WireGuard peers/configuration applied",
+        "WireGuard-Peers konnten nicht angewendet werden: %@": "WireGuard peers could not be applied: %@",
         "wireguard-go meldete kein Interface": "wireguard-go reported no interface",
         "wireguard-go beendete sich vor dem UAPI-Socket": "wireguard-go exited before the UAPI socket",
         "wireguard-go erstellte keinen UAPI-Socket": "wireguard-go created no UAPI socket",
@@ -877,7 +900,15 @@ public struct AppLocalizer: Sendable {
         (#"^Zustand geladen \(SSH (an|aus), VNC (an|aus), WireGuard (an|aus)\)$"#, "State loaded (SSH $1, VNC $2, WireGuard $3)"),
         (#"^Zustand ungültig – alle Features deaktiviert: (.+)$"#, "State invalid – all features disabled: $1"),
         (#"^Peer-Endpoint: (.+)$"#, "Peer endpoint: $1"),
-        (#"^Version (.+), PID (\d+)$"#, "Version $1, PID $2")
+        (#"^Version (.+), PID (\d+)$"#, "Version $1, PID $2"),
+        (#"Portfreigabe UDP (\d+) im Router auf (.+?) einrichten \(manuell\)\."#, "Set up UDP $1 port forwarding in the router to $2 (manually)."),
+        (#"Bis dahin verwenden Client-Profile die lokale IP ([^\s]+)\."#, "Until then, client profiles use the local IP $1."),
+        (#"Ohne Freigabe ist der Endpoint von aussen nicht erreichbar\."#, "Without port forwarding, the endpoint is not reachable from outside."),
+        (#"keine UDP-Probe auf Port (\d+) empfangen"#, "no UDP probe received on port $1"),
+        (#"UDP-Probe von außen empfangen: (.+)"#, "UDP probe received from outside: $1"),
+        (#"Probe abgelaufen"#, "Probe timed out"),
+        (#"ungültige Probe-Parameter"#, "Invalid probe parameters"),
+        (#"Letzte Probe: (.+)$"#, "Last probe: $1")
     ]
 }
 

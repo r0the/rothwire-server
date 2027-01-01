@@ -324,6 +324,13 @@ final class AppModel: ObservableObject {
         queueToggleSave(candidate)
     }
 
+    func setPureServerMode(_ enabled: Bool) {
+        guard var candidate = state else { return }
+        candidate.pureServerMode = enabled
+        state = candidate
+        queueToggleSave(candidate)
+    }
+
     func binding(for feature: Feature) -> Binding<Bool> {
         Binding(
             get: { self.state?.features[feature] ?? false },

@@ -1155,6 +1155,16 @@ struct SettingsView: View {
                             .foregroundStyle(.secondary)
                     }
                 } else {
+                    group("Serverbetrieb") {
+                        Toggle(model.text("Reiner Serverbetrieb"), isOn: Binding(
+                            get: { model.state?.pureServerMode ?? false },
+                            set: { model.setPureServerMode($0) }
+                        ))
+                        .toggleStyle(.switch)
+                        Text(model.text("Nur in diesem Modus werden Ruhezustand und FileVault (aus) geprüft."))
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
                     group("Benutzer") {
                         Text(model.text("Benutzer mit Zugriff auf SSH und Bildschirmfreigabe (kommagetrennt)."))
                             .font(.caption)

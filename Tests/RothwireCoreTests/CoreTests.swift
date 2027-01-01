@@ -304,6 +304,20 @@ final class CoreTests: XCTestCase {
         XCTAssertTrue(mutable.anyEnabled)
     }
 
+    func testPureServerModeRoundTripAndLegacyDefault() throws {
+        var state = makeTestState(users: ["alice"])
+        XCTAssertTrue(state.pureServerMode)
+        state.pureServerMode = false
+        let data = try StateStore.encode(state)
+        XCTAssertFalse(try StateStore.decode(data).pureServerMode)
+
+        var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        json.removeValue(forKey: "pureServerMode")
+        let legacyData = try JSONSerialization.data(withJSONObject: json)
+        let legacy = try StateStore.decode(legacyData)
+        XCTAssertTrue(legacy.pureServerMode)
+    }
+
     func testStateStoreWritesPrivateFile() throws {
         let paths = makeTempPaths()
         let store = StateStore(paths: paths)

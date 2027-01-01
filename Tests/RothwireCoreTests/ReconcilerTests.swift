@@ -86,6 +86,28 @@ final class ReconcilerTests: XCTestCase {
         XCTAssertFalse(runner.didRun("/usr/bin/pmset", containing: "-a"))
     }
 
+    func testPureServerModeOffDoesNotApplySleepSetting() {
+        let paths = makeTempPaths()
+        var state = makeTestState(features: FeatureFlags(ssh: true), users: ["alice"])
+        state.pureServerMode = false
+        writeFile(paths.sshMainConfigURL, "Include /etc/ssh/sshd_config.d/*\n")
+        let runner = FakeCommandRunner()
+        runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],
+                          "\"com.openssh.sshd\" => enabled\n\"com.apple.screensharing\" => disabled\n")
+        runner.stubOutput("/usr/sbin/lsof", ["-nP", "-iTCP", "-sTCP:LISTEN"],
+                          "COMMAND PID USER FD TYPE DEVICE SIZE/OFF NODE NAME\nsshd 1 root 5u IPv4 0x1 0t0 TCP *:22 (LISTEN)\n")
+        runner.stubOutput("/usr/sbin/sshd", ["-T", "-f", paths.sshMainConfigURL.path],
+                          "passwordauthentication no\nkbdinteractiveauthentication no\npubkeyauthentication yes\npermitrootlogin no\nallowusers alice\n")
+        runner.stub("/usr/bin/pmset", result: CommandResult(exitCode: 0))
+        runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 1\n womp 0\n autorestart 0\n")
+        runner.stubOutput("/usr/libexec/ApplicationFirewall/socketfilterfw", ["--getglobalstate"], "Firewall is enabled. (State = 1)\n")
+
+        let outcome = Reconciler(paths: paths).reconcile(state: state, runner: runner)
+        XCTAssertEqual(outcome.errors, [])
+        XCTAssertTrue(outcome.changes.contains("Energieeinstellungen angepasst: autorestart 1 womp 1"), "\(outcome.changes)")
+        XCTAssertFalse(runner.didRun("/usr/bin/pmset", containing: "sleep 0"))
+    }
+
     func testVNCUserACLEnergyAndFirewall() {
         let paths = makeTempPaths()
         let state = makeTestState(features: FeatureFlags(vnc: true), users: ["alice", "bob"])

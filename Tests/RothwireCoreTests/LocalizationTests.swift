@@ -149,4 +149,35 @@ final class LocalizationTests: XCTestCase {
         XCTAssertEqual(EndpointSource.publicIP.localizedLabel(for: .english), "public IP")
         XCTAssertEqual(EndpointSource.localIP.localizedLabel(for: .german), "lokale IP")
     }
+
+    func testAdditionalEventsErrorsAndHintsAreLocalized() {
+        let localizer = AppLocalizer(language: .english)
+        XCTAssertEqual(localizer.text("DynDNS-Update"), "DynDNS update")
+        XCTAssertEqual(localizer.text("WireGuard-Werkzeuge fehlen: wireguard-go, wg"),
+                       "WireGuard tools are missing: wireguard-go, wg")
+        XCTAssertEqual(localizer.text("wireguard-go beendete sich (Status 1)"),
+                       "wireguard-go exited (status 1)")
+        XCTAssertEqual(localizer.text("wireguard-go beendete sich (Status 1); Neustart wird versucht."),
+                       "wireguard-go exited (status 1); restarting.")
+        XCTAssertEqual(localizer.text("Tunnel-Konfiguration geschrieben"), "Tunnel configuration written")
+        XCTAssertEqual(localizer.text("WireGuard-Tunnel gestartet (utun9)"), "WireGuard tunnel started (utun9)")
+        XCTAssertEqual(localizer.text("WireGuard-Tunnel gestoppt (deaktiviert)"),
+                       "WireGuard tunnel stopped (disabled)")
+        XCTAssertEqual(localizer.text("WireGuard-Peers konnten nicht angewendet werden: failed"),
+                       "WireGuard peers could not be applied: failed")
+        XCTAssertEqual(localizer.text("API-Anfrage konnte nicht verarbeitet werden"),
+                       "API request could not be processed")
+        XCTAssertEqual(localizer.text("Peer-Credentials konnten nicht gelesen werden"),
+                       "Peer credentials could not be read")
+        XCTAssertEqual(localizer.text("Socket-Timeout"), "Socket timeout")
+        XCTAssertEqual(
+            localizer.text("Fehler: Temporäre Datei konnte nicht sicher erstellt werden: /tmp/x"),
+            "Error: The temporary file could not be created safely: /tmp/x"
+        )
+        let hint = "Portfreigabe UDP 51820 im Router auf 192.168.1.10 einrichten (manuell). Bis dahin verwenden Client-Profile die lokale IP 192.168.1.10. Letzte Probe: keine UDP-Probe auf Port 51820 empfangen."
+        XCTAssertEqual(
+            localizer.text(hint),
+            "Set up UDP 51820 port forwarding in the router to 192.168.1.10 (manually). Until then, client profiles use the local IP 192.168.1.10. Last probe: no UDP probe received on port 51820."
+        )
+    }
 }

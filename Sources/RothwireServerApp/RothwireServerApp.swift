@@ -6,7 +6,7 @@ struct RothwireServerApp: App {
     @StateObject private var model = AppModel()
 
     var body: some Scene {
-        Window("Rothwire Server", id: "main") {
+        Window("Rothwire Server \(rothwireVersion)", id: "main") {
             ContentView()
                 .environmentObject(model)
         }
@@ -27,7 +27,7 @@ struct MenuBarContent: View {
     @Environment(\.openWindow) private var openWindow
 
     var body: some View {
-        Text("Rothwire Server \(rothwireVersion) – \(model.headline)")
+        Text("Rothwire Server – \(model.headline)")
         Divider()
         LanguagePickerView()
         Divider()

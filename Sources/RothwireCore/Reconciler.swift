@@ -230,7 +230,7 @@ public struct Reconciler: Sendable {
 
         if let values = t.pmsetValues() {
             var args: [String] = []
-            if values["sleep"] != 0 { args += ["sleep", "0"] }
+            if state.pureServerMode && values["sleep"] != 0 { args += ["sleep", "0"] }
             if values["autorestart"] != 1 { args += ["autorestart", "1"] }
             if values["womp"] != 1 { args += ["womp", "1"] }
             if !args.isEmpty {

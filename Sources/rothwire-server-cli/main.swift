@@ -32,6 +32,14 @@ func englishSnapshot(_ snapshot: StatusSnapshot) -> StatusSnapshot {
         reconcile.errors = reconcile.errors.map(englishText)
         copy.latestReconcile = reconcile
     }
+    if var endpoint = snapshot.endpoint {
+        endpoint.detail = endpoint.detail.map(englishText)
+        copy.endpoint = endpoint
+    }
+    if var dyndns = snapshot.dyndns {
+        dyndns.message = dyndns.message.map(englishText)
+        copy.dyndns = dyndns
+    }
     return copy
 }
 

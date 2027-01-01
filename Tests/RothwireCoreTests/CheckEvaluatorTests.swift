@@ -233,6 +233,25 @@ final class CheckEvaluatorTests: XCTestCase {
         XCTAssertEqual(results.first { $0.id == "system.conflict.services" }?.feature, .wireguard)
     }
 
+    func testPureServerModeControlsSleepAndFileVaultChecks() {
+        let system = makeHealthySystem(state: makeTestState(features: FeatureFlags(ssh: true), users: ["alice"]))
+        system.runner.stubOutput("/usr/bin/pmset", ["-g", "custom"], "AC Power:\n sleep 1\n womp 0\n autorestart 0\n")
+        system.runner.stubOutput("/usr/bin/fdesetup", ["status"], "FileVault is On.\n")
+        let evaluator = CheckEvaluator(paths: system.paths)
+
+        var state = system.state
+        state.pureServerMode = false
+        var results = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime, isRoot: false)
+        XCTAssertNil(results.first { $0.id == "macos.sleep" })
+        XCTAssertNil(results.first { $0.id == "macos.filevault" })
+        XCTAssertNotNil(results.first { $0.id == "macos.autorestart" })
+
+        state.pureServerMode = true
+        results = evaluator.evaluate(state: state, runner: system.runner, runtime: system.runtime, isRoot: false)
+        XCTAssertEqual(results.first { $0.id == "macos.sleep" }?.state, .error)
+        XCTAssertEqual(results.first { $0.id == "macos.filevault" }?.state, .warning)
+    }
+
     func testDisabledSSHAndVNCAreHealthyWhenServicesAndPortsAreOff() {
         let system = makeHealthySystem(state: makeTestState(features: FeatureFlags()))
         system.runner.stubOutput("/bin/launchctl", ["print-disabled", "system"],

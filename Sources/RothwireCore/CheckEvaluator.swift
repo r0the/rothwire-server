@@ -753,7 +753,7 @@ public struct CheckEvaluator: Sendable {
         let anyFeature = state.features.anyEnabled
 
         if let values = t.pmsetValues() {
-            if let sleep = values["sleep"] {
+            if state.pureServerMode, let sleep = values["sleep"] {
                 if sleep == 0 {
                     out.append(make("macos.sleep", "macOS", "Ruhezustand", state: .ok,
                                     desired: "sleep 0 (Rechner schläft nie)", actual: "sleep 0", canFix: true))
@@ -782,7 +782,7 @@ public struct CheckEvaluator: Sendable {
                                     desired: "womp 1", actual: "womp \(value)", canFix: true))
                 }
             }
-        } else {
+        } else if state.pureServerMode {
             out.append(make("macos.sleep", "macOS", "Energieeinstellungen", state: .info,
                             desired: "sleep 0, autorestart 1, womp 1", actual: "pmset nicht lesbar"))
         }
@@ -801,7 +801,7 @@ public struct CheckEvaluator: Sendable {
                             desired: "aktiv", actual: "nicht prüfbar"))
         }
 
-        if let vault = t.fileVaultEnabled() {
+        if state.pureServerMode, let vault = t.fileVaultEnabled() {
             if vault {
                 out.append(make("macos.filevault", "macOS", "FileVault", state: .warning,
                                 desired: "aus (für unbeaufsichtigten Neustart)", actual: "an",
